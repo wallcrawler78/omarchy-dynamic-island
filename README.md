@@ -57,6 +57,12 @@ script reports progress, and a bead of light running across when a
 notification arrives or the charger goes in. The expanded player shows a
 soft wash of the album cover behind it.
 
+It sits in the middle of the screen until you move it: grab the island
+anywhere and drag it sideways to slide it along the top. It stays where you
+let go, catches on the middle as it passes, and docks flush against either
+edge of the screen, growing inwards from there when it opens. A plain click
+still opens it.
+
 ## Notifications
 
 The island is also your notification daemon. On first run it disables
@@ -130,6 +136,7 @@ apply as soon as you save the file.
 | `reserveSpace` | `true` | Keep a strip free across the top for the island. `false` lets windows fill the top of the screen and the island/notch sits over them, so no empty band is left beside it |
 | `keybind` | `"SUPER + ALT + I"` | Key that toggles `reserveSpace`. The island adds it to `~/.config/hypr/bindings.lua` (skipped if the key is already taken) and removes it on uninstall; `false` for none |
 | `monitor` | `"primary"` | `"primary"`, `"focused"`, or a monitor name like `"eDP-1"` |
+| `position` | `"center"` | Where it sits across the top: `"left"`, `"center"`, `"right"`, or a number from `0` to `100` (percent across the screen). Dragging the island sideways sets this |
 | `layer` | `"top"` | `"overlay"` keeps it above fullscreen windows |
 | `expandOnHover` | `false` | Open on hover instead of on click |
 | `clockFormat` | `"h:mm AP"` | Qt date format for the expanded clock |
@@ -223,6 +230,7 @@ default on Asahi Linux), the island simply sits in the black band there.
 omarchy-shell dynamic-island toast "Build finished" "0 errors" "󰄬" green
 omarchy-shell dynamic-island toggle        # bind it to a key in hyprland.conf
 omarchy-shell dynamic-island reserveSpace toggle   # on | off | toggle: windows below the island or under it
+omarchy-shell dynamic-island position right        # left | center | right | 0-100: slide it along the top
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell dynamic-island demo media    # preview: media paused split recording mic recording-expanded
                                            # volume brightness charging lowbattery notification
@@ -269,7 +277,8 @@ hot reload, so run `omarchy restart shell` after editing `Island.qml`.
 Files:
 
 * `Island.qml`: state machine, data sources, window and IPC
-* `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice)
+* `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice, position)
+* `SlideHandler.qml`: the drag that slides the island along the top
 * `views/`: one file per island state, plus shared pieces
 
 ## License

@@ -640,6 +640,7 @@ var defaultSettings = {
   reserveSpace: true,
   keybind: "SUPER + ALT + I",
   monitor: "primary",
+  position: "center",
   layer: "top",
   expandOnHover: false,
   clockFormat: "h:mm AP",
@@ -671,6 +672,62 @@ var defaultSettings = {
 function missingSettings(settings) {
   var s = settings || {}
   return Object.keys(defaultSettings).filter(function(k) { return !(k in s) })
+}
+
+// ------------------------------------------------------------------
+// Position: where the island sits across the screen, as the fraction of the
+// screen width its center is at (0 left edge, 0.5 middle, 1 right edge).
+// ------------------------------------------------------------------
+
+// The "position" setting as a fraction: "left", "center", "right", or a
+// percentage from 0 to 100. Null for anything else.
+function parsePosition(value) {
+  var v = typeof value === "string" ? value.trim().toLowerCase() : value
+  if (v === "left") return 0
+  if (v === "center") return 0.5
+  if (v === "right") return 1
+  var n = typeof v === "number" ? v : (typeof v === "string" && v !== "" ? Number(v) : NaN)
+  if (!isFinite(n) || n < 0 || n > 100) return null
+  return n / 100
+}
+
+function positionFraction(value) {
+  var f = parsePosition(value)
+  return f === null ? 0.5 : f
+}
+
+// What to store for a fraction: a word for the three places that have one,
+// otherwise a percentage with one decimal.
+function positionSetting(fraction) {
+  var pct = Math.round(clamp01(fraction) * 1000) / 10
+  if (pct === 0) return "left"
+  if (pct === 50) return "center"
+  if (pct === 100) return "right"
+  return pct
+}
+
+// Left edge of an island `width` wide whose center wants to be at `fraction`
+// of a `stageWidth` wide screen, kept `margin` clear of both edges. Near an
+// edge the island stays whole and grows inwards instead of off the screen.
+function islandLeft(stageWidth, width, fraction, margin) {
+  var lo = margin
+  var hi = stageWidth - width - margin
+  if (hi <= lo) return (stageWidth - width) / 2
+  return Math.max(lo, Math.min(hi, stageWidth * fraction - width / 2))
+}
+
+// The position for an island `width` wide whose center has been dragged to
+// `center`. Pushed against an edge it docks there, so it stays flush whatever
+// size it springs to, and it catches on the middle of the screen when it
+// comes within `reach` of it.
+function slidePosition(center, stageWidth, width, margin, reach) {
+  var lo = margin + width / 2
+  var hi = stageWidth - margin - width / 2
+  if (!(stageWidth > 0) || hi <= lo) return 0.5
+  if (center <= lo) return 0
+  if (center >= hi) return 1
+  if (Math.abs(center - stageWidth / 2) <= reach) return 0.5
+  return center / stageWidth
 }
 
 // Hyprland's modifier mask for a key like "SUPER + ALT + I", and the key.

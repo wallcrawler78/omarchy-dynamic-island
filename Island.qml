@@ -48,6 +48,14 @@ Item {
   readonly property int topMargin: notch ? 0 : s(Number(setting("topMargin", 6)))
   readonly property bool reserveSpace: setting("reserveSpace", true) !== false
   readonly property string monitorSetting: String(setting("monitor", "primary"))
+  // Where the island sits across the screen, as the fraction of the screen
+  // width its center is at. Dragging the island sideways moves it and saves
+  // the new place; the dragged value holds until shell.json comes back with
+  // it, so the island never flicks to the old place in between.
+  readonly property real savedPosition: Model.positionFraction(setting("position", "center"))
+  property real dragPosition: -1
+  readonly property real islandPosition: dragPosition >= 0 ? dragPosition : savedPosition
+  onSettingsChanged: if (!slide.active) dragPosition = -1
   readonly property bool expandOnHover: setting("expandOnHover", false) === true
   readonly property string clockFormat: String(setting("clockFormat", "h:mm AP"))
   readonly property bool showVolume: setting("volume", true) !== false
@@ -1246,6 +1254,17 @@ Item {
     })
   }
 
+  // Park the island somewhere along the top of the screen and remember it.
+  function setPosition(fraction) {
+    var value = Model.positionSetting(fraction)
+    if (value === setting("position", "center")) {
+      dragPosition = -1
+      return
+    }
+    dragPosition = Model.positionFraction(value)
+    saveSettings({ position: value })
+  }
+
   IpcHandler {
     target: "dynamic-island"
 
@@ -1257,6 +1276,13 @@ Item {
       var next = mode === "toggle" ? !root.reserveSpace : mode === "on"
       root.setReserveSpace(next)
       return next ? "on" : "off"
+    }
+    // left | center | right, or 0-100: how far across the screen it sits.
+    function position(where: string): string {
+      var fraction = Model.parsePosition(where)
+      if (fraction === null) return "usage: position left|center|right|0-100"
+      root.setPosition(fraction)
+      return String(Model.positionSetting(fraction))
     }
     function collapse(): string { root.collapse(); return "ok" }
     function toggle(): string { root.toggleExpanded(); return "ok" }
@@ -1331,6 +1357,7 @@ Item {
           inbox: root.inbox.length,
           dnd: notifications.doNotDisturb
         },
+        position: Model.positionSetting(root.islandPosition),
         screen: win.screen ? win.screen.name : null
       })
     }
@@ -1407,6 +1434,17 @@ Item {
       Behavior on r { SpringAnimation { spring: 3.4; damping: 0.32; mass: 1.0; epsilon: 0.25 } }
 
       readonly property real earSize: root.s(9)
+      // Clear of the screen edge: room for the notch's ear, or a small gap.
+      readonly property real edgeMargin: root.notch ? earSize : root.s(6)
+
+      // The island's place across the screen. It follows the pointer while
+      // being dragged and glides there when the position changes any other
+      // way (IPC, an edit to shell.json), but not on the first load.
+      property real place: root.islandPosition
+      Behavior on place {
+        enabled: root.configLoaded && !slide.active
+        NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutCubic }
+      }
 
       // Notch style: the body and its two concave "ears" (the fillets that
       // blend it into the screen edge) are one continuous outline, so there
@@ -1524,7 +1562,7 @@ Item {
 
         // Snapped to device pixels: at fractional scaling an edge between
         // pixels is drawn as a soft, lighter line.
-        x: root.snap((stage.width - width) / 2)
+        x: root.snap(Model.islandLeft(stage.width, width, stage.place, stage.edgeMargin))
         y: root.snap(root.topMargin)
         width: root.snap(Math.max(0, stage.w))
         height: root.snap(Math.max(0, stage.h))
@@ -1533,13 +1571,24 @@ Item {
         color: "transparent"
         clip: true
         opacity: width < 4 ? 0 : 1
-        scale: islandPress.pressed ? 0.965 : 1
+        scale: islandPress.pressed || slide.active ? 0.965 : 1
         transformOrigin: Item.Top
 
         Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
         Behavior on opacity { NumberAnimation { duration: 160 } }
 
         HoverHandler { id: islandHover }
+
+        // Grab it anywhere and slide it along the top of the screen.
+        SlideHandler {
+          id: slide
+          center: island.x + island.width / 2
+          onMoved: function(center) {
+            root.dragPosition = Model.slidePosition(center, stage.width, island.width,
+                                                    stage.edgeMargin, root.s(16))
+          }
+          onDropped: if (root.dragPosition >= 0) root.setPosition(root.dragPosition)
+        }
 
         Item {
           id: content
@@ -1725,13 +1774,17 @@ Item {
         id: bubble
 
         readonly property real d: root.s(32)
-        readonly property real restX: island.x + island.width + root.s(8)
+        // On the side facing the middle of the screen, so it never runs off
+        // the edge an island parked to the right sits against.
+        readonly property bool leftSide: stage.place > 0.5
+        readonly property real restX: leftSide ? island.x - root.s(8) - d
+                                               : island.x + island.width + root.s(8)
 
         width: d
         height: d
         radius: d / 2
         y: root.notch ? root.s(4) : root.topMargin
-        x: root.showBubble ? restX : island.x + island.width - d
+        x: root.showBubble ? restX : (leftSide ? island.x : island.x + island.width - d)
         gradient: Gradient {
           GradientStop { position: 0; color: root.surfaceTop }
           GradientStop { position: 1; color: root.surfaceBottom }
