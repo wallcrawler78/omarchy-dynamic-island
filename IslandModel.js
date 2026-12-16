@@ -30,7 +30,8 @@ var sizes = {
   "clock-expanded": { w: 380, h: 132, r: 40 },
   "activity-expanded": { w: 392, h: 104, r: 38 },
   "calendar-expanded": { w: 500, h: 262, r: 40 },
-  "notification-actions": { w: 404, h: 118, r: 38 }
+  "notification-actions": { w: 404, h: 118, r: 38 },
+  "settings":      { w: 468, h: 310, r: 38 }
 }
 
 // Compact activities in priority order. The first one present owns the pill;
@@ -48,6 +49,7 @@ function activities(flags) {
 // island the user deliberately opened, since a volume tick while reading the
 // expanded player should not throw the player away.
 function viewFor(state) {
+  if (state.userExpanded && state.settingsOpen) return "settings"
   if (state.userExpanded && state.inboxOpen) return "inbox-expanded"
   if (state.userExpanded && state.outputsOpen) return "outputs-expanded"
   if (state.userExpanded && state.calendarOpen) return "calendar-expanded"
@@ -74,14 +76,65 @@ function viewFor(state) {
   return state.hovered ? "idle-hover" : "idle"
 }
 
-// The opened inbox grows with its contents, up to four rows (then scrolls).
+// The opened inbox: a header (title, Do Not Disturb, Clear), then the rows.
+// It grows with its contents up to about four notifications, then scrolls.
 var inboxRowHeight = 58
 var inboxRowGap = 6
+var inboxHeaderHeight = 30
+var inboxGroupHeight = 24
+var inboxListMax = 4 * 58 + 3 * 6
 
-function inboxSize(count) {
-  if (count <= 0) return { w: 420, h: 72, r: 32 }
-  var rows = Math.min(4, count)
-  return { w: 420, h: 14 + rows * inboxRowHeight + (rows - 1) * inboxRowGap + 10 + 30 + 14, r: 36 }
+function inboxRowHeightOf(row) {
+  return row && row.kind === "group" ? inboxGroupHeight : inboxRowHeight
+}
+
+// Height of the list for these rows (see inboxRows), before the cap.
+function inboxListHeight(rows) {
+  var total = 0
+  for (var i = 0; i < rows.length; i++) total += inboxRowHeightOf(rows[i]) + (i > 0 ? inboxRowGap : 0)
+  return total
+}
+
+// `listHeight` is the uncapped height of the rows; 0 for an empty inbox.
+function inboxSize(listHeight) {
+  if (!(listHeight > 0)) return { w: 420, h: 14 + inboxHeaderHeight + 44 + 14, r: 34 }
+  return { w: 420, h: 14 + inboxHeaderHeight + 8 + Math.min(inboxListMax, listHeight) + 14, r: 36 }
+}
+
+// The inbox as the rows to draw, newest first. With grouping on, an app with
+// several notifications waiting is one "stack" row (its newest, plus a
+// count) until it is opened; opened, it is a "group" heading followed by its
+// notifications. `expanded` maps an app's name to true while it is open.
+function appKey(entry) {
+  return String(entry && entry.app || "") || "Notification"
+}
+
+function inboxRows(items, grouped, expanded) {
+  var list = Array.isArray(items) ? items : []
+  if (!grouped) return list.map(function(e) { return { kind: "item", entry: e, app: appKey(e) } })
+  var order = []
+  // App names come from whoever sent the notification: keep them away from
+  // the names every object already answers to ("constructor" and friends).
+  var byApp = Object.create(null)
+  for (var i = 0; i < list.length; i++) {
+    var key = appKey(list[i])
+    if (!byApp[key]) { byApp[key] = []; order.push(key) }
+    byApp[key].push(list[i])
+  }
+  var rows = []
+  for (var j = 0; j < order.length; j++) {
+    var app = order[j]
+    var entries = byApp[app]
+    if (entries.length === 1) {
+      rows.push({ kind: "item", entry: entries[0], app: app })
+    } else if (expanded && Object.prototype.hasOwnProperty.call(expanded, app) && expanded[app]) {
+      rows.push({ kind: "group", app: app, count: entries.length })
+      for (var k = 0; k < entries.length; k++) rows.push({ kind: "item", entry: entries[k], app: app, grouped: true })
+    } else {
+      rows.push({ kind: "stack", entry: entries[0], app: app, count: entries.length })
+    }
+  }
+  return rows
 }
 
 // Output picker: a header plus one row per audio output.
@@ -90,6 +143,19 @@ function outputsSize(count) {
   return { w: 392, h: 16 + 22 + 8 + rows * 40 + (rows - 1) * 4 + 16, r: 36 }
 }
 
+// The settings panel is as tall as the page it is showing.
+function settingsSize(height) {
+  var base = sizes["settings"]
+  var h = Number(height)
+  if (!(h > 0)) return base
+  return { w: base.w, h: Math.max(200, Math.min(346, Math.round(h))), r: base.r }
+}
+
+// The opened views that carry the settings cog in their top right corner.
+// Not the recording ones: their corner belongs to Stop.
+var cogViews = ["settings", "idle-expanded", "media-expanded", "inbox-expanded", "clock-expanded",
+                "activity-expanded", "outputs-expanded", "calendar-expanded"]
+
 // Views that sit on the notch itself; with a measured notch they grow to
 // clear the camera cutout with room for content on both sides.
 var compactViews = ["idle", "idle-hover", "media", "recording", "mic", "inbox", "timer",
@@ -97,7 +163,8 @@ var compactViews = ["idle", "idle-hover", "media", "recording", "mic", "inbox", 
 
 function sizeFor(view, counts, notch) {
   var base
-  if (view === "inbox-expanded") base = inboxSize(counts && counts.inbox || 0)
+  if (view === "inbox-expanded") base = inboxSize(counts && counts.inboxHeight || 0)
+  else if (view === "settings") base = settingsSize(counts && counts.settingsHeight || 0)
   else if (view === "outputs-expanded") base = outputsSize(counts && counts.outputs || 0)
   else base = sizes[view] || sizes["idle"]
   if (!notch || !(notch.w > 0) || compactViews.indexOf(view) === -1) return base
@@ -632,7 +699,12 @@ function osdHud(payload, show) {
 // the missing ones into its shell.json entry so they can be edited in place.
 var defaultSettings = {
   style: "notch",
+  flare: 60,
   background: "theme",
+  accent: "theme",
+  opacity: 100,
+  blur: true,
+  shadow: true,
   idle: "pill",
   idleFace: "ticker",
   scale: 1,
@@ -660,6 +732,15 @@ var defaultSettings = {
   calendar: true,
   notifications: true,
   inbox: true,
+  bannerSeconds: 6,
+  previews: "always",
+  groupNotifications: true,
+  notificationSound: false,
+  corners: 50,
+  thickness: "regular",
+  liquid: true,
+  banners: "show",
+  idleShow: ["time", "date", "battery", "event", "status"],
   osd: true,
   volume: true,
   brightness: true,
@@ -707,11 +788,12 @@ function positionSetting(fraction) {
 }
 
 // Left edge of an island `width` wide whose center wants to be at `fraction`
-// of a `stageWidth` wide screen, kept `margin` clear of both edges. Near an
-// edge the island stays whole and grows inwards instead of off the screen.
-function islandLeft(stageWidth, width, fraction, margin) {
+// of a `stageWidth` wide screen, kept `margin` clear of both edges (or of the
+// left edge, with `marginRight` for the right). Near an edge the island
+// stays whole and grows inwards instead of off the screen.
+function islandLeft(stageWidth, width, fraction, margin, marginRight) {
   var lo = margin
-  var hi = stageWidth - width - margin
+  var hi = stageWidth - width - (marginRight === undefined ? margin : marginRight)
   if (hi <= lo) return (stageWidth - width) / 2
   return Math.max(lo, Math.min(hi, stageWidth * fraction - width / 2))
 }
@@ -743,4 +825,516 @@ function parseKeybind(text) {
     mask |= bit
   }
   return { mask: mask, key: parts[parts.length - 1] }
+}
+
+// ------------------------------------------------------------------
+// Shape: the island's outline as SVG path data, so one place decides every
+// curve and the scene only has to fill and stroke it.
+// ------------------------------------------------------------------
+
+function pathNumber(v) {
+  var n = Math.round(v * 100) / 100
+  return n === 0 ? "0" : String(n)
+}
+
+function pathPoint(x, y) {
+  return pathNumber(x) + " " + pathNumber(y)
+}
+
+// A corner that eases into its turn, the way a squircle does. `r` is the
+// radius a plain round corner would have and `room` the edge length the
+// corner may use. With room to spare the curve starts further out (`a` from
+// the corner) and bends gently; with none, as at the end of a pill, it is a
+// true quarter circle. `c` is how far from the corner its handles sit.
+function smoothCorner(r, room) {
+  if (!(r > 0) || !(room > 0)) return { a: 0, c: 0 }
+  var radius = Math.min(r, room)
+  var q = Math.max(1, Math.min(1.3, room / radius))
+  var a = radius * q
+  // Keeps the curve as far from the corner as the round corner was.
+  return { a: a, c: a * (2.3431 / q - 1) / 3 }
+}
+
+function mix(a, b, t) {
+  return a + (b - a) * t
+}
+
+// How round a corner is drawn: `base` is the view's roundest radius (a full
+// pill for the compact ones), `roundness` the "corners" setting from 0
+// (crisp) to 100 (that roundest radius). The default sits between: clearly
+// rounded, never a blob.
+var crispRadius = 5
+function cornerRadius(base, height, roundness) {
+  var n = Number(roundness)
+  var f = isFinite(n) ? Math.max(0, Math.min(100, n)) / 100 : 0.5
+  var full = Math.max(0, Math.min(Number(base) || 0, (Number(height) || 0) / 2))
+  return mix(Math.min(full, crispRadius), full, f)
+}
+
+// Thickness: the resting island can be a thin line of light that thickens
+// into the usual pill as the pointer comes near. Only the compact views
+// slim down; banners, HUDs and anything opened are always full size.
+var thinHeights = { thin: 8, hairline: 4 }
+var thinWidth = 112
+var thinViews = ["idle", "idle-hover", "media", "recording", "mic", "inbox", "timer",
+                 "stopwatch", "activity", "calendar"]
+
+function thinHeight(thickness) {
+  var key = String(thickness)
+  return Object.prototype.hasOwnProperty.call(thinHeights, key) ? thinHeights[key] : 0
+}
+
+function isSlim(view, thickness, near) {
+  return thinHeight(thickness) > 0 && !near && thinViews.indexOf(view) !== -1
+}
+
+function restingSize(size, view, thickness, near) {
+  if (!isSlim(view, thickness, near)) return size
+  var h = thinHeight(thickness)
+  return { w: Math.min(size.w, thinWidth), h: h, r: h / 2 }
+}
+
+// Liquid: while the island is slid along the edge its bottom trails behind
+// where the pointer has it, then swings back and settles. `trail` is a
+// sprung copy of `lead` (both in pixels); the lean is how far apart they
+// are, kept small.
+function leanFor(trail, lead, limit) {
+  var d = (Number(trail) - Number(lead)) * 0.32
+  if (!isFinite(d) || !(limit > 0)) return 0
+  return Math.max(-limit, Math.min(limit, d))
+}
+
+// How big the notch's shoulders are: the concave sweeps that carry the top
+// edge down into the body. `flare` is the setting (0 none, 100 widest),
+// `unit` one scaled pixel. A short island gets shorter shoulders so its
+// sides still have somewhere to go.
+function shoulder(flare, height, unit) {
+  var f = Math.max(0, Math.min(100, Number(flare))) / 100
+  if (!(f > 0) || !(height > 0)) return { w: 0, h: 0 }
+  var h = Math.min(16 * f * unit, height * 0.3)
+  return { w: h * 1.3, h: h }
+}
+
+var shoulderHandle = 0.34
+
+// Notch style: the body hangs from the top edge (y = 0) between x0 and x1,
+// `h` tall, with shoulders `ear` ({ w, h }) and bottom corners of radius `r`.
+// `dockLeft` / `dockRight` (0 to 1) say how far the island has settled into
+// that corner of the screen: fully docked, the side lies on the screen edge,
+// the shoulder on that side is gone, and the bottom corner turns into a
+// sweep down the screen edge, so the island belongs to both edges.
+//
+// Returns { fill, rim }: the closed outline, and the open line that catches
+// the light (everything but the edges the island is attached to).
+function notchOutline(o) {
+  var x0 = o.x0, x1 = o.x1, h = o.h
+  var dl = clamp01(o.dockLeft || 0), dr = clamp01(o.dockRight || 0)
+  var ear = o.ear || { w: 0, h: 0 }
+  var k = shoulderHandle
+  var width = Math.max(0, x1 - x0)
+  var lew = ear.w * (1 - dl), leh = ear.h * (1 - dl)
+  var rew = ear.w * (1 - dr), reh = ear.h * (1 - dr)
+  // Round bottom corners, given what the shoulders leave of each side.
+  var cl = smoothCorner(o.r, Math.min(width / 2, h - leh))
+  var cr = smoothCorner(o.r, Math.min(width / 2, h - reh))
+  // The sweep a docked corner makes down the screen edge.
+  var sw = Math.min(ear.w, width / 2), sh = ear.h
+  // Liquid: the bottom trails the top by `lean`, the whole body leaning
+  // from the edge it hangs on. Not while it lies on a screen edge.
+  var lean = leanWithin(o.lean, width) * (1 - dl) * (1 - dr)
+  function at(x, y) { return pathPoint(h > 0 ? x + lean * y / h : x, y) }
+
+  // Bottom left, from the side to the bottom edge: round when free, a
+  // concave sweep when docked, and every shape between while it settles.
+  var bl = [
+    [x0, mix(h - cl.a, h + sh, dl)],
+    [x0, mix(h - cl.c, h + sh * k, dl)],
+    [x0 + mix(cl.c, sw * k, dl), h],
+    [x0 + mix(cl.a, sw, dl), h]
+  ]
+  // Bottom right, from the bottom edge to the side.
+  var br = [
+    [x1 - mix(cr.a, sw, dr), h],
+    [x1 - mix(cr.c, sw * k, dr), h],
+    [x1, mix(h - cr.c, h + sh * k, dr)],
+    [x1, mix(h - cr.a, h + sh, dr)]
+  ]
+
+  function curve(p) {
+    return " C " + at(p[1][0], p[1][1]) + " " + at(p[2][0], p[2][1]) + " " + at(p[3][0], p[3][1])
+  }
+
+  var leftShoulder = " C " + at(x0 - lew * k, 0) + " " + at(x0, leh * k) + " " + at(x0, leh)
+  var rightShoulder = " C " + at(x1, reh * k) + " " + at(x1 + rew * k, 0) + " " + at(x1 + rew, 0)
+
+  var fill = "M " + at(x0 - lew, 0) + leftShoulder
+    + " L " + at(bl[0][0], bl[0][1]) + curve(bl)
+    + " L " + at(br[0][0], br[0][1]) + curve(br)
+    + " L " + at(x1, reh) + rightShoulder + " Z"
+
+  // The rim leaves out a side that lies on the screen edge.
+  var rim = (dl >= 0.999 ? "M " + at(bl[0][0], bl[0][1])
+                         : "M " + at(x0 - lew, 0) + leftShoulder + " L " + at(bl[0][0], bl[0][1]))
+    + curve(bl) + " L " + at(br[0][0], br[0][1]) + curve(br)
+    + (dr >= 0.999 ? "" : " L " + at(x1, reh) + rightShoulder)
+
+  return { fill: fill, rim: rim }
+}
+
+// A lean no body of this width would tear itself over.
+function leanWithin(lean, width) {
+  var n = Number(lean)
+  if (!isFinite(n) || !(width > 0)) return 0
+  return Math.max(-width * 0.25, Math.min(width * 0.25, n))
+}
+
+// Floating style: a rounded rectangle with the same eased corners.
+function capsuleOutline(x, y, w, h, r) {
+  return capsuleShape(x, y, w, h, r, null).fill
+}
+
+// The same with the things that bend it. `o` (all optional):
+//   lean                  how far the bottom trails the top while sliding;
+//   dockLeft / dockRight  0 to 1, how far it has settled against that side
+//                         of the screen: settled, the side lies on the
+//                         screen edge and sweeps into it above and below,
+//                         like a tab growing out of the edge;
+//   sweep { w, h }        the size of those sweeps;
+//   rise                  how far the upper sweep may climb (the gap above).
+// Returns { fill, rim }: the closed outline, and the line that catches the
+// light, which leaves out a side lying on the screen edge.
+function capsuleShape(x, y, w, h, r, o) {
+  if (!(w > 0) || !(h > 0)) return { fill: "", rim: "" }
+  o = o || {}
+  var dl = clamp01(o.dockLeft || 0), dr = clamp01(o.dockRight || 0)
+  var c = smoothCorner(r, Math.min(w, h) / 2)
+  var a = c.a, k = c.c, kk = shoulderHandle
+  var x1 = x + w, y1 = y + h
+  var sweep = o.sweep || { w: 0, h: 0 }
+  var sw = Math.min(sweep.w, w / 2), down = sweep.h
+  var up = Math.max(0, Math.min(sweep.h, o.rise === undefined ? sweep.h : Number(o.rise) || 0))
+  // Leaning about its middle: the top leads, the bottom trails.
+  var lean = leanWithin(o.lean, w) * (1 - dl) * (1 - dr)
+  var mid = y + h / 2
+  function at(p) { return pathPoint(p[0] + lean * (p[1] - mid) / h, p[1]) }
+
+  // Each corner as four points, clockwise: round when free, a sweep into
+  // the screen edge when settled, and every shape between.
+  var tr = [
+    [x1 - mix(a, sw, dr), y], [x1 - mix(k, sw * kk, dr), y],
+    [x1, mix(y + k, y - up * kk, dr)], [x1, mix(y + a, y - up, dr)]
+  ]
+  var br = [
+    [x1, mix(y1 - a, y1 + down, dr)], [x1, mix(y1 - k, y1 + down * kk, dr)],
+    [x1 - mix(k, sw * kk, dr), y1], [x1 - mix(a, sw, dr), y1]
+  ]
+  var bl = [
+    [x + mix(a, sw, dl), y1], [x + mix(k, sw * kk, dl), y1],
+    [x, mix(y1 - k, y1 + down * kk, dl)], [x, mix(y1 - a, y1 + down, dl)]
+  ]
+  var tl = [
+    [x, mix(y + a, y - up, dl)], [x, mix(y + k, y - up * kk, dl)],
+    [x + mix(k, sw * kk, dl), y], [x + mix(a, sw, dl), y]
+  ]
+
+  function turn(p) { return " C " + at(p[1]) + " " + at(p[2]) + " " + at(p[3]) }
+  function curve(p) { return " L " + at(p[0]) + turn(p) }
+
+  var fill = "M " + at(tl[3]) + curve(tr) + curve(br) + curve(bl) + curve(tl) + " Z"
+  var rim = fill
+  if (dr >= 0.999 && dl < 0.999) rim = "M " + at(br[0]) + turn(br) + curve(bl) + curve(tl) + curve(tr)
+  else if (dl >= 0.999 && dr < 0.999) rim = "M " + at(tl[0]) + turn(tl) + curve(tr) + curve(br) + curve(bl)
+  return { fill: fill, rim: rim }
+}
+
+// ------------------------------------------------------------------
+// Color: the body and accent can follow the theme or be picked.
+// ------------------------------------------------------------------
+
+// "#rgb" or "#rrggbb" as { r, g, b } from 0 to 1, or null.
+function parseHex(value) {
+  var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value || "").trim())
+  if (!m) return null
+  var hex = m[1]
+  if (hex.length === 3) hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2)
+  var n = parseInt(hex, 16)
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
+}
+
+// A picked color as "#rrggbb", or "" when the setting is not one ("theme",
+// "black", a typo), so the caller falls back to the theme.
+function pickedColor(value) {
+  var c = parseHex(value)
+  if (!c) return ""
+  function two(v) { var t = Math.round(v * 255).toString(16); return t.length < 2 ? "0" + t : t }
+  return "#" + two(c.r) + two(c.g) + two(c.b)
+}
+
+// Perceived lightness, 0 (black) to 1 (white).
+function lightness(c) {
+  return c ? 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b : 0
+}
+
+// Whether text on this body color should be dark.
+function isLightColor(value) {
+  return lightness(parseHex(value)) > 0.6
+}
+
+var bodySwatches = [
+  { name: "Theme", value: "theme" },
+  { name: "Black", value: "black" },
+  { name: "Graphite", value: "#1c1c1e" },
+  { name: "Midnight", value: "#0f172a" },
+  { name: "Plum", value: "#1f1329" },
+  { name: "Forest", value: "#0f1f17" },
+  { name: "Frost", value: "#f2f2f7" }
+]
+
+var accentSwatches = [
+  { name: "Theme", value: "theme" },
+  { name: "Blue", value: "#0a84ff" },
+  { name: "Purple", value: "#bf5af2" },
+  { name: "Pink", value: "#ff375f" },
+  { name: "Red", value: "#ff453a" },
+  { name: "Orange", value: "#ff9f0a" },
+  { name: "Yellow", value: "#ffd60a" },
+  { name: "Green", value: "#30d158" },
+  { name: "Graphite", value: "#98989d" }
+]
+
+// The entry of `values` closest to `v` (which size button is lit).
+function nearest(values, v) {
+  var best = values[0]
+  for (var i = 1; i < values.length; i++)
+    if (Math.abs(values[i] - v) < Math.abs(best - v)) best = values[i]
+  return best
+}
+
+// The "opacity" setting (percent) as the body's alpha. Never fully clear:
+// below about a third the island stops reading as a surface.
+function bodyAlpha(value) {
+  var n = Number(value)
+  if (!isFinite(n)) return 1
+  return Math.max(30, Math.min(100, n)) / 100
+}
+
+// ------------------------------------------------------------------
+// Notifications: silencing, muting, banner time, previews.
+// ------------------------------------------------------------------
+
+// When a Do Not Disturb choice ends, as a time in ms: "hour" from now,
+// "tomorrow" at 8 in the morning, and 0 for the ones with no end ("on",
+// "off").
+function dndUntil(mode, now) {
+  var t = Number(now) || 0
+  if (mode === "hour") return t + 3600000
+  if (mode === "tomorrow") {
+    var d = new Date(t)
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8, 0, 0).getTime()
+  }
+  return 0
+}
+
+// Which choice the current state is: "off", "on", or the timed one that is
+// still running.
+function dndMode(on, until, mode) {
+  if (!on) return "off"
+  return until > 0 && (mode === "hour" || mode === "tomorrow") ? mode : "on"
+}
+
+// Muting an app: "hour", "today" (until midnight) or "always". Returns the
+// time the mute ends, 0 meaning it never does.
+function muteUntil(mode, now) {
+  var t = Number(now) || 0
+  if (mode === "hour") return t + 3600000
+  if (mode === "today") {
+    var d = new Date(t)
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime()
+  }
+  return 0
+}
+
+// `muted` maps an app's name to when its mute ends (0: never).
+function isMuted(muted, app, now) {
+  var name = String(app || "")
+  if (!name || !muted || !Object.prototype.hasOwnProperty.call(muted, name)) return false
+  var until = Number(muted[name]) || 0
+  return until === 0 || until > now
+}
+
+// The mutes that are still running, as a new map.
+function activeMutes(muted, now) {
+  var out = {}
+  var names = Object.keys(muted || {})
+  for (var i = 0; i < names.length; i++)
+    if (isMuted(muted, names[i], now)) out[names[i]] = Number(muted[names[i]]) || 0
+  return out
+}
+
+// Whether `key` is one of the island's settings (and not merely a name
+// every object answers to).
+function isSetting(key) {
+  return Object.prototype.hasOwnProperty.call(defaultSettings, String(key))
+}
+
+// "1h 20m left", "until tomorrow", and so on, for a mute or silence that ends.
+function untilLabel(until, now) {
+  if (!(until > 0)) return "until turned back on"
+  var mins = Math.max(1, Math.ceil((until - now) / 60000))
+  if (mins < 60) return mins + " min left"
+  var hours = Math.floor(mins / 60)
+  var rest = mins % 60
+  return rest ? hours + "h " + rest + "m left" : hours + "h left"
+}
+
+// How long a banner holds, in ms. Critical ones stay until handled, quiet
+// ones leave a third sooner, and a sender's own longer timeout is honoured
+// up to half a minute. `seconds` is the "bannerSeconds" setting.
+function bannerDuration(entry, seconds) {
+  if (!entry || entry.critical) return 0
+  var s = Number(seconds)
+  var base = Math.max(2, Math.min(30, isFinite(s) && s > 0 ? s : 6)) * 1000
+  if (entry.low) base = Math.round(base * 2 / 3)
+  return Math.min(30000, Math.max(base, entry.timeout > 0 ? entry.timeout : 0))
+}
+
+// Whether a banner should hide what the notification says: "never" shows
+// no previews at all, "private" hides them while the screen is being
+// recorded or shared, and "always" shows them.
+function previewsHidden(mode, sharing) {
+  if (mode === "never") return true
+  return mode === "private" && sharing === true
+}
+
+// ------------------------------------------------------------------
+// What the resting pill shows: the "idleShow" setting, any of these.
+// ------------------------------------------------------------------
+var idleChoices = [
+  { value: "time", label: "Time" },
+  { value: "date", label: "Date" },
+  { value: "alerts", label: "Alerts" },
+  { value: "status", label: "Status" },
+  { value: "mode", label: "Mode" },
+  { value: "battery", label: "Battery" },
+  { value: "event", label: "Event" }
+]
+
+// The setting as a clean list of choices, in the order they were picked.
+// The old "clock" face is the time alone; nothing usable is the time too.
+function idleShow(value, face) {
+  if (face === "clock") return ["time"]
+  var list = typeof value === "string" ? value.split(",") : value
+  if (!list || typeof list.length !== "number") list = defaultSettings.idleShow
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var key = String(list[i]).trim().toLowerCase()
+    var known = false
+    for (var j = 0; j < idleChoices.length; j++) if (idleChoices[j].value === key) known = true
+    if (known && out.indexOf(key) === -1) out.push(key)
+  }
+  return out.length > 0 ? out : ["time"]
+}
+
+// `list` with `key` switched on or off; the last one cannot be switched off.
+function toggleIdleShow(list, key, on) {
+  var out = (list || []).filter(function(k) { return k !== key })
+  if (on) out.push(key)
+  return out.length > 0 ? out : (list || []).slice()
+}
+
+// How many notifications are waiting: ordinary ones, and time-sensitive
+// ones (sent as critical).
+function alertCounts(inbox) {
+  var urgent = 0
+  var list = inbox || []
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].critical === true) urgent++
+  return { total: list.length, urgent: urgent, normal: list.length - urgent }
+}
+
+// The glances the pill flips through. `facts`: time, date, battery ({ text,
+// tone }), event, festival, alerts (alertCounts), snoozed, mode (modeInfo).
+// Each glance is { key, text, tone, tail, tailTone, color }. A pick with
+// nothing to report right now (no alerts, not snoozed, no mode) steps aside
+// for the others, and shows only when it is all there is.
+function idleItems(show, facts) {
+  var f = facts || {}
+  var items = []
+  for (var i = 0; i < (show || []).length; i++) {
+    var key = show[i]
+    if (key === "time") items.push({ key: key, text: f.time || "" })
+    else if (key === "date") items.push({ key: key, text: f.date || "" })
+    else if (key === "battery") {
+      if (f.battery) items.push({ key: key, text: f.battery.text, tone: f.battery.tone || "" })
+    } else if (key === "event") {
+      if (f.event) items.push({ key: key, text: "󰃭 " + f.event, tone: "accent" })
+      if (f.festival) items.push({ key: "festival", text: "✦ " + f.festival, tone: "orange" })
+    } else if (key === "alerts") {
+      var n = f.alerts || { total: 0, urgent: 0, normal: 0 }
+      if (n.total <= 0) items.push({ key: key, text: "󰂚 0", tone: "dim", quiet: true })
+      else if (n.normal <= 0) items.push({ key: key, text: "󰥕 " + n.urgent, tone: "urgent" })
+      else items.push({ key: key, text: "󰂚 " + n.normal, tone: "accent",
+                        tail: n.urgent > 0 ? "󰥕 " + n.urgent : "", tailTone: "urgent" })
+    } else if (key === "status") {
+      if (f.snoozed) items.push({ key: key, text: "󰂛 Snoozed", tone: "orange" })
+      else items.push({ key: key, text: "󰂚 Active", quiet: true })
+    } else if (key === "mode") {
+      if (f.mode) items.push({ key: key, text: f.mode.glyph + " " + f.mode.label, color: f.mode.color })
+      else items.push({ key: key, text: "No mode", tone: "dim", quiet: true })
+    }
+  }
+  var loud = items.filter(function(item) { return !item.quiet })
+  if (loud.length > 0) return loud
+  return items.length > 0 ? [items[0]] : [{ key: "time", text: f.time || "" }]
+}
+
+// ------------------------------------------------------------------
+// Modes: what you are doing. Each has its own list of apps it keeps quiet,
+// and the pill can say which one is on.
+// ------------------------------------------------------------------
+var modes = [
+  { value: "work", label: "Work", glyph: "󰃖", color: "#0a84ff" },
+  { value: "personal", label: "Personal", glyph: "󰋜", color: "#30d158" },
+  { value: "play", label: "Play", glyph: "󰊗", color: "#bf5af2" }
+]
+
+function modeInfo(name) {
+  var key = String(name || "").trim().toLowerCase()
+  for (var i = 0; i < modes.length; i++) if (modes[i].value === key) return modes[i]
+  return null
+}
+
+// The saved per-mode quiet lists as a clean { mode: { app: true } }.
+function modeMutes(saved) {
+  var out = {}
+  for (var i = 0; i < modes.length; i++) {
+    var apps = saved && Object.prototype.hasOwnProperty.call(saved, modes[i].value) ? saved[modes[i].value] : null
+    var clean = {}
+    var names = apps && typeof apps === "object" ? Object.keys(apps) : []
+    for (var j = 0; j < names.length; j++) if (apps[names[j]]) clean[names[j]] = true
+    out[modes[i].value] = clean
+  }
+  return out
+}
+
+function isModeMuted(saved, mode, app) {
+  var info = modeInfo(mode)
+  if (!info || !app || !saved) return false
+  var apps = Object.prototype.hasOwnProperty.call(saved, info.value) ? saved[info.value] : null
+  return !!apps && Object.prototype.hasOwnProperty.call(apps, app) && apps[app] === true
+}
+
+// `saved` with `app` added to or taken off a mode's quiet list.
+function setModeMute(saved, mode, app, on) {
+  var out = modeMutes(saved)
+  var info = modeInfo(mode)
+  if (!info || !app) return out
+  if (on) out[info.value][app] = true
+  else delete out[info.value][app]
+  return out
+}
+
+// A banner in "flash" style is only a flash of the island's light, unless
+// it is time-sensitive.
+function flashOnly(style, entry) {
+  return String(style) === "flash" && !(entry && entry.critical)
 }

@@ -17,7 +17,7 @@ backlight, and `gpu-screen-recorder` for recording.
 
 | State | Looks like |
 |---|---|
-| Idle | A glance ticker: every few seconds the next of the time, date, battery, next meeting, today's festival or "Silenced" flips in like a split-flap board, and the pill resizes to fit |
+| Idle | A glance ticker: every few seconds the next of the time, date, battery, next meeting, today's festival or "Snoozed" flips in like a split-flap board, and the pill resizes to fit |
 | Music playing | Cover art on the left, the song and artist scrolling through the middle, a live equalizer on the right. When paused it stays on the same player, with the text stopped and dimmed |
 | Screen recording | Pulsing record dot, `REC`, and the running time |
 | Microphone / camera in use | Mic glyph and an orange dot; for the camera, a camera glyph and a green dot |
@@ -59,9 +59,46 @@ soft wash of the album cover behind it.
 
 It sits in the middle of the screen until you move it: grab the island
 anywhere and drag it sideways to slide it along the top. It stays where you
-let go, catches on the middle as it passes, and docks flush against either
-edge of the screen, growing inwards from there when it opens. A plain click
+let go and catches on the middle as it passes. Slid all the way into a
+corner it conforms to it: the notch lies flush in the corner, and the
+floating island becomes a tab growing out of the screen edge. A plain click
 still opens it.
+
+Its shape is yours to set (see the settings panel below):
+
+* **Corners** run from crisp to a full pill. The default is in between:
+  clearly rounded, never a blob.
+* **Shoulders** are the sweeps that carry the top edge down into a notch,
+  from none to wide.
+* **Thickness**: *Regular* is the pill; *Thin* and *Hairline* rest as a line
+  of light instead. The line thickens into the pill as the pointer comes
+  near, so it is as easy to click as ever, takes the color of what is going
+  on (accent while notifications wait, red while recording, a timer draining
+  along it), and flashes when something arrives.
+* **Liquid motion**: slid along the edge, the body leans back from the
+  motion, swings past and settles.
+* **Color, accent and opacity**: follow the theme or pick your own. A
+  see-through body blurs what is behind it on Hyprland.
+
+## The settings panel
+
+Open the island and click the cog in its top right corner: whatever was
+showing slides away and the settings slide in. Four pages, each applied as
+you touch it and saved to `shell.json`:
+
+| Page | What is on it |
+|---|---|
+| **Shape** | Notch or island, corners, shoulders, thickness, size, position |
+| **Look** | Body color, accent, opacity, blur, shadow, music glow, liquid motion |
+| **Pill** | What the resting pill shows, its face, 12/24-hour clock, open on hover, keep windows below, hide when idle, which changes it announces |
+| **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
+
+The pill shows whichever of these you pick, flipping through them: the
+**time**, the **date**, **alerts** (how many notifications wait, the
+time-sensitive ones counted apart), **status** (snoozed or active), the
+**mode** you are in, the **battery**, and the next **event**. A pick with
+nothing to report right now (no alerts, not snoozed, no mode) steps aside for
+the others, and shows only when it is all you picked.
 
 ## Notifications
 
@@ -87,7 +124,19 @@ commands, so Omarchy's keybinds and scripts keep working:
   waiting. Click a row to open that app, × on a row to clear it, or
   **× Clear all** at the bottom.
 * **Do not disturb** (`SUPER+CTRL+,`): nothing pops up, and everything still
-  goes to the inbox.
+  goes to the inbox. From the settings panel or the bell in the inbox it can
+  also be timed: for an hour, or until 8 tomorrow morning.
+* **Stacks**: several notifications from one app fold into a stack under the
+  newest. Click it to spread them out, × to clear the app's lot.
+* **Mute an app**: hover a notification in the inbox and use its bell: for
+  an hour, for today, always, or only while the current mode is on. A muted
+  app still lands in the inbox; it just shows no banner.
+* **Modes** (Work, Personal, Play): say what you are doing, and each mode
+  keeps its own list of apps quiet. The pill can show the mode.
+* **Flash only**: instead of a banner the island's light flashes and the
+  notification waits in the inbox. Time-sensitive (critical) ones still show.
+* **Previews** can be hidden always, or only while the screen is being
+  recorded. **Sound** plays a chime on arrival.
 * `SUPER+,` clears the newest, `SUPER+SHIFT+,` clears everything,
   `SUPER+ALT+,` opens the newest.
 
@@ -128,7 +177,21 @@ apply as soon as you save the file.
 | Key | Default | Meaning |
 |---|---|---|
 | `style` | `"notch"` | `"notch"` is attached to the top edge like a MacBook notch; `"island"` floats just below it |
-| `background` | `"theme"` | `"theme"` uses the theme background; `"black"` is true black like the hardware island |
+| `corners` | `50` | How round the corners are, from `0` (crisp) to `100` (a full pill) |
+| `flare` | `60` | How wide the notch's shoulders are, from `0` (none) to `100` |
+| `thickness` | `"regular"` | `"thin"` or `"hairline"`: the resting island is a line of light that thickens as the pointer comes near |
+| `liquid` | `true` | Lean and settle like a liquid when slid along the edge |
+| `background` | `"theme"` | `"theme"` uses the theme background; `"black"` is true black like the hardware island; or a hex color like `"#0f172a"` |
+| `accent` | `"theme"` | `"theme"` or a hex color for the highlights |
+| `opacity` | `100` | How solid the body is, from `30` to `100` |
+| `blur` | `true` | Blur what is behind a see-through body (Hyprland; a rule is added to the running compositor, nothing is written to its config) |
+| `shadow` | `true` | A soft shadow under the island |
+| `idleShow` | `["time", "date", "battery", "event", "status"]` | What the pill flips through: any of `"time"`, `"date"`, `"alerts"`, `"status"`, `"mode"`, `"battery"`, `"event"` |
+| `banners` | `"show"` | `"flash"` flashes the island's light instead of showing a banner (time-sensitive ones still show) |
+| `bannerSeconds` | `6` | How long a banner stays |
+| `previews` | `"always"` | `"private"` hides a banner's text while the screen is recorded; `"never"` always hides it |
+| `groupNotifications` | `true` | Stack the inbox by app |
+| `notificationSound` | `false` | Play a chime when a notification arrives |
 | `idle` | `"pill"` | `"hidden"` removes the pill when nothing is live |
 | `idleFace` | `"ticker"` | What the resting pill shows: `"ticker"`, `"clock"`, `"lens"` (a camera lens, like the hardware island) or `"none"` |
 | `scale` | `1` | Size multiplier (0.6–2) |
@@ -231,7 +294,13 @@ omarchy-shell dynamic-island toast "Build finished" "0 errors" "󰄬" green
 omarchy-shell dynamic-island toggle        # bind it to a key in hyprland.conf
 omarchy-shell dynamic-island reserveSpace toggle   # on | off | toggle: windows below the island or under it
 omarchy-shell dynamic-island position right        # left | center | right | 0-100: slide it along the top
+omarchy-shell dynamic-island settings      # open the settings panel
+omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island state         # JSON snapshot
+omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
+omarchy-shell notifications mode work      # work | personal | play | off
+omarchy-shell notifications mute Slack today       # hour | today | always; `unmute Slack` undoes it
+omarchy-shell notifications modeMute play Slack    # keep an app quiet while a mode is on
 omarchy-shell dynamic-island demo media    # preview: media paused split recording mic recording-expanded
                                            # volume brightness charging lowbattery notification
                                            # notification-actions inbox
@@ -274,12 +343,24 @@ make && omarchy-shell dynamic-island toast "make" "done" "󰄬" green \
 shell does not always pick up a changed entry file for a keep-loaded panel on
 hot reload, so run `omarchy restart shell` after editing `Island.qml`.
 
+Tests (the model's rules, the drag, and the settings controls) run without
+the shell:
+
+```bash
+QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -import tests/stubs -input tests/
+```
+
 Files:
 
 * `Island.qml`: state machine, data sources, window and IPC
-* `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice, position)
+* `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice,
+  position, the outline, colors, the pill's glances, modes and mutes)
+* `Notifications.qml`: the notification server, inbox, Do Not Disturb, mutes and modes
 * `SlideHandler.qml`: the drag that slides the island along the top
-* `views/`: one file per island state, plus shared pieces
+* `views/`: one file per island state, plus shared pieces; `SettingsView.qml`
+  and its controls (`Segmented`, `SliderBar`, `Toggle`, `Swatches`, `Chips`,
+  `SettingRow`) are the settings panel
+* `tests/stubs/`: stand-ins for the shell's `Util` and `Style`, for the tests only
 
 ## License
 

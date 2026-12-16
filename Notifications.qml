@@ -17,6 +17,10 @@ import "IslandModel.js" as Model
 //   inbox   - if it was not clicked or closed, it waits in the inbox (a bell
 //             with a count in the island) until opened or cleared;
 //   gone    - clicking it jumps to the app, × clears it.
+//
+// Quiet, three ways: Do Not Disturb (on, for an hour, or until tomorrow)
+// holds every banner back, a muted app's banners are held back on their own,
+// and either way the notification still lands in the inbox.
 Item {
   id: service
 
@@ -28,6 +32,10 @@ Item {
   readonly property string stateDir: home + "/.local/state/omarchy/dynamic-island"
   readonly property string settingsPath: home + "/.local/state/omarchy/notifications.json"
   readonly property string inboxPath: stateDir + "/inbox.json"
+  // The island's own quiet state: when a timed Do Not Disturb ends, and the
+  // muted apps. (Whether Do Not Disturb is on at all lives in Omarchy's
+  // file above, which Omarchy's own tools read.)
+  readonly property string quietPath: stateDir + "/quiet.json"
   readonly property int inboxLimit: 50
 
   // Newest first. Each entry is a plain snapshot plus `ref`, the live
@@ -37,6 +45,16 @@ Item {
   readonly property var current: banners.length > 0 ? banners[0] : null
   readonly property int pending: Math.max(0, banners.length - 1)
   property bool doNotDisturb: false
+  // A Do Not Disturb with an end: when (ms, 0 for none) and which choice.
+  property double dndUntil: 0
+  property string dndTimed: ""
+  readonly property string dndMode: Model.dndMode(doNotDisturb, dndUntil, dndTimed)
+  // App name -> when its mute ends (0: never).
+  property var muted: ({})
+  // The mode you are in ("work", "personal", "play", or "" for none), and
+  // the apps each mode keeps quiet: { mode: { app: true } }.
+  property string mode: ""
+  property var modeMuted: Model.modeMutes(null)
   property int serial: 0
   property bool tearingDown: false
 
@@ -76,13 +94,31 @@ Item {
     inbox = inbox.filter(function(e) { return e.ref !== n })
     if (inbox.length !== before) saveInbox()
 
-    if (doNotDisturb && !bypassesDnd(entry)) {
+    if ((doNotDisturb && !bypassesDnd(entry)) || Model.isMuted(muted, entry.app, Date.now())
+        || Model.isModeMuted(modeMuted, mode, entry.app)) {
       // Silenced: no banner, straight to the inbox so nothing is missed.
       if (Model.isEphemeralApp(entry.app)) n.tracked = false
       else addToInbox(entry)
       return
     }
+    // Banners as a flash: the island lights up and the notification waits in
+    // the inbox. Not Omarchy's own passing toasts, which have nowhere to wait.
+    if (island && Model.flashOnly(island.setting("banners", "show"), entry) && !Model.isEphemeralApp(entry.app)) {
+      addToInbox(entry)
+      island.flash(entry.critical)
+      chime()
+      return
+    }
     banners = [entry].concat(banners)
+    chime()
+  }
+
+  // An arrival sound, when asked for ("notificationSound").
+  function chime() {
+    if (!island || island.setting("notificationSound", false) !== true) return
+    Quickshell.execDetached(["sh", "-c",
+      "f=/usr/share/sounds/freedesktop/stereo/message.oga; [ -f \"$f\" ] || exit 0; " +
+      "pw-play \"$f\" 2>/dev/null || paplay \"$f\" 2>/dev/null"])
   }
 
   function snapshot(n) {
@@ -131,12 +167,10 @@ Item {
     return entry.app === "omarchy-action" || (entry.app === "notify-send" && entry.critical)
   }
 
-  // How long a banner holds, iOS short. Critical ones stay until handled; a
-  // sender's own longer timeout is honoured.
+  // How long a banner holds ("bannerSeconds"). Critical ones stay until
+  // handled; a sender's own longer timeout is honoured.
   function durationFor(entry) {
-    if (!entry || entry.critical) return 0
-    var base = entry.low ? 4000 : 6000
-    return Math.min(30000, Math.max(base, entry.timeout > 0 ? entry.timeout : 0))
+    return Model.bannerDuration(entry, island ? island.setting("bannerSeconds", 6) : 6)
   }
 
   function find(key) {
@@ -236,6 +270,14 @@ Item {
 
   function dismiss(key) { remove(key, "dismiss") }
 
+  // Everything one app has waiting.
+  function dismissApp(app) {
+    var keys = banners.concat(inbox)
+      .filter(function(e) { return Model.appKey(e) === app })
+      .map(function(e) { return e.key })
+    for (var i = 0; i < keys.length; i++) remove(keys[i], "dismiss")
+  }
+
   function clearAll() {
     var keys = banners.concat(inbox).map(function(e) { return e.key })
     for (var i = 0; i < keys.length; i++) remove(keys[i], "dismiss")
@@ -297,7 +339,10 @@ Item {
   Process {
     running: true
     command: ["mkdir", "-p", service.stateDir]
-    onExited: inboxFile.reload()
+    onExited: {
+      inboxFile.reload()
+      quietFile.reload()
+    }
   }
 
   FileView {
@@ -316,18 +361,145 @@ Item {
   }
 
   // ----------------------------------------------------------------- DND
-  function setDoNotDisturb(value) {
-    doNotDisturb = !!value
+  // "off", "on", or timed: "hour", "tomorrow" (until 8 in the morning).
+  function setDndMode(mode) {
+    var m = ["off", "on", "hour", "tomorrow"].indexOf(mode) !== -1 ? mode : "off"
+    applyDnd(m !== "off", Model.dndUntil(m, Date.now()), m, true)
+  }
+
+  function setDoNotDisturb(value) { applyDnd(!!value, 0, "", true) }
+
+  function applyDnd(on, until, mode, announce) {
+    doNotDisturb = on
+    dndUntil = on ? until : 0
+    dndTimed = on && until > 0 ? mode : ""
     settingsFile.setText(JSON.stringify({ version: 3, dnd: doNotDisturb }, null, 2) + "\n")
-    if (island) island.showHud({
+    saveQuiet()
+    if (!announce || !island) return
+    var label = !doNotDisturb ? "Notifications On"
+      : (dndTimed === "hour" ? "Snoozed for 1 hour" : (dndTimed === "tomorrow" ? "Snoozed until tomorrow" : "Snoozed"))
+    island.showHud({
       key: "dnd",
       layout: "label",
-      label: doNotDisturb ? "Silenced" : "Notifications On",
+      label: label,
       icon: doNotDisturb ? "󰂛" : "󰂚",
       valueText: "",
       color: doNotDisturb ? island.orangeColor : island.fg,
       duration: 1800
     })
+  }
+
+  // ---------------------------------------------------------------- mutes
+  // "hour", "today" or "always".
+  function mute(app, mode) {
+    var name = String(app || "")
+    if (!name) return
+    var m = ["hour", "today", "always"].indexOf(mode) !== -1 ? mode : "hour"
+    var next = Model.activeMutes(muted, Date.now())
+    next[name] = Model.muteUntil(m, Date.now())
+    muted = next
+    saveQuiet()
+    if (island) island.showHud({
+      key: "mute",
+      layout: "label",
+      label: name + " muted",
+      icon: "󰂛",
+      valueText: m === "hour" ? "1 hour" : (m === "today" ? "today" : ""),
+      color: island.orangeColor,
+      duration: 1800
+    })
+  }
+
+  function unmute(app) {
+    var next = Model.activeMutes(muted, Date.now())
+    delete next[String(app || "")]
+    muted = next
+    saveQuiet()
+  }
+
+  // ---------------------------------------------------------------- modes
+  // "work", "personal", "play"; anything else is no mode.
+  function setMode(name) {
+    var info = Model.modeInfo(name)
+    var next = info ? info.value : ""
+    if (next === mode) return
+    mode = next
+    saveQuiet()
+    if (island) island.showHud({
+      key: "mode",
+      layout: "label",
+      label: info ? info.label + " mode" : "No mode",
+      icon: info ? info.glyph : "󰧟",
+      color: info ? info.color : island.fg,
+      duration: 1600
+    })
+  }
+
+  // Keep one app quiet (or not) whenever `name` is the mode.
+  function muteInMode(name, app, on) {
+    var info = Model.modeInfo(name)
+    var who = String(app || "")
+    if (!info || !who) return
+    modeMuted = Model.setModeMute(modeMuted, info.value, who, on)
+    saveQuiet()
+    if (on && island) island.showHud({
+      key: "mute",
+      layout: "label",
+      label: who + " muted",
+      icon: info.glyph,
+      valueText: "in " + info.label,
+      color: info.color,
+      duration: 1800
+    })
+  }
+
+  // A timed silence or mute that has run out. Checked on a slow tick rather
+  // than one long timer, so it also holds across a suspend.
+  Timer {
+    interval: 20000
+    repeat: true
+    running: service.dndUntil > 0 || Object.keys(service.muted).length > 0
+    onTriggered: service.expireQuiet()
+  }
+
+  function expireQuiet() {
+    var now = Date.now()
+    if (doNotDisturb && dndUntil > 0 && now >= dndUntil) applyDnd(false, 0, "", true)
+    var live = Model.activeMutes(muted, now)
+    if (Object.keys(live).length !== Object.keys(muted).length) {
+      muted = live
+      saveQuiet()
+    }
+  }
+
+  property bool quietLoaded: false
+
+  function saveQuiet() {
+    if (tearingDown || !quietLoaded) return
+    quietFile.setText(JSON.stringify({ dndUntil: dndUntil, dndMode: dndTimed, muted: muted,
+                                       mode: mode, modeMuted: modeMuted }, null, 2) + "\n")
+  }
+
+  FileView {
+    id: quietFile
+    path: service.quietPath
+    printErrors: false
+    atomicWrites: true
+    onLoaded: {
+      if (service.quietLoaded) return
+      var state = {}
+      try { state = JSON.parse(text() || "{}") || {} } catch (e) { state = {} }
+      service.dndUntil = Number(state.dndUntil) || 0
+      service.dndTimed = String(state.dndMode || "")
+      var saved = state.muted && typeof state.muted === "object" && !Array.isArray(state.muted) ? state.muted : {}
+      service.muted = Model.activeMutes(saved, Date.now())
+      var info = Model.modeInfo(state.mode)
+      service.mode = info ? info.value : ""
+      service.modeMuted = Model.modeMutes(state.modeMuted)
+      service.quietLoaded = true
+      service.expireQuiet()
+    }
+    onLoadFailed: service.quietLoaded = true
   }
 
   FileView {
@@ -354,6 +526,34 @@ Item {
       return dndState()
     }
     function isDnd(): string { return dndState() }
+    // off | on | hour | tomorrow
+    function dnd(mode: string): string {
+      if (["off", "on", "hour", "tomorrow"].indexOf(mode) === -1) return "usage: dnd off|on|hour|tomorrow"
+      service.setDndMode(mode)
+      return service.dndMode
+    }
+    // Hold one app's banners back: hour | today | always.
+    function mute(app: string, mode: string): string {
+      if (!app) return "usage: mute <app> hour|today|always"
+      service.mute(app, mode || "hour")
+      return "ok"
+    }
+    function unmute(app: string): string { service.unmute(app); return "ok" }
+    function muted(): string { return JSON.stringify(Model.activeMutes(service.muted, Date.now())) }
+    // The mode you are in: work | personal | play | off. No argument reads it.
+    function mode(name: string): string {
+      var n = String(name || "").toLowerCase()
+      if (n === "") return service.mode || "off"
+      if (n !== "off" && n !== "none" && !Model.modeInfo(n)) return "usage: mode work|personal|play|off"
+      service.setMode(n)
+      return service.mode || "off"
+    }
+    // Keep an app quiet while a mode is on: modeMute work Slack [off].
+    function modeMute(name: string, app: string, value: string): string {
+      if (!Model.modeInfo(name) || !app) return "usage: modeMute work|personal|play <app> [off]"
+      service.muteInMode(name, app, String(value || "").toLowerCase() !== "off")
+      return JSON.stringify(service.modeMuted)
+    }
     // Omarchy's "notification history" keybind opens the inbox list.
     function showHistory(): string {
       if (service.island) service.island.openInbox()

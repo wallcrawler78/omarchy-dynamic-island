@@ -225,6 +225,8 @@ Item {
       IconButton {
         id: addButton
         anchors.right: parent.right
+        // The settings cog has the island's corner; this sits beside it.
+        anchors.rightMargin: island.s(26)
         anchors.verticalCenter: parent.verticalCenter
         glyph: view.adding ? "󰅖" : "󰐕"
         glyphSize: island.f(13)
