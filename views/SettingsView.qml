@@ -4,8 +4,9 @@ import qs.Commons as Commons
 import "../IslandModel.js" as Model
 
 // The island's own settings, behind the cog in an opened island's corner.
-// Four pages: its shape, its look, what the resting pill does, and how
-// notifications arrive. The panel is as tall as the page showing.
+// Five pages: its shape, its look, what the resting pill does, how
+// notifications arrive, and the side panel. The panel is as tall as the
+// page showing.
 // Every control writes one key of the plugin's entry in shell.json through
 // the island (changeSetting), which applies it at once.
 Item {
@@ -69,7 +70,8 @@ Item {
       { label: "Shape", value: 0 },
       { label: "Look", value: 1 },
       { label: "Pill", value: 2 },
-      { label: "Alerts", value: 3 }
+      { label: "Alerts", value: 3 },
+      { label: "Side", value: 4 }
     ]
     value: view.page
     onPicked: function(value) { view.page = value }
@@ -86,7 +88,7 @@ Item {
   }
 
   // The island is told how tall this page is and grows or shrinks to it.
-  readonly property var pages: [shapePage, lookPage, pillPage, alertsPage]
+  readonly property var pages: [shapePage, lookPage, pillPage, alertsPage, sidePage]
   readonly property real wanted: (frame.y + pages[page].implicitHeight + pad) * 1000 / Math.max(1, island.s(1000))
   Binding { target: view.island; property: "settingsHeight"; value: view.wanted }
 
@@ -170,6 +172,37 @@ Item {
             ]
             value: view.island.thickness
             onPicked: function(value) { view.island.changeSetting("thickness", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Width"
+          available: view.island.restWidth > 0
+          // The collapsed island in miniature: this wide, as thick and as
+          // round as it is set, since it cannot be seen while this is open.
+          Item {
+            anchors.verticalCenter: parent.verticalCenter
+            width: island.s(84)
+            height: island.s(20)
+
+            Rectangle {
+              readonly property real tall: view.island.thin ? Model.thinHeight(view.island.thickness) : 32
+              anchors.centerIn: parent
+              width: Math.max(height, Math.round(island.s(widthSlider.value) * 0.2))
+              height: Math.max(1, Math.round(island.s(tall) * 0.5))
+              radius: Math.min(height / 2, island.s(100 * Model.cornerRadius(tall / 2, tall, view.island.roundness)) / 200)
+              color: Util.alpha(island.fg, 0.3)
+            }
+          }
+          SliderBar {
+            id: widthSlider
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            from: Model.collapsedWidthRange.min; to: Model.collapsedWidthRange.max; step: 2
+            value: view.island.restWidth > 0 ? view.island.restWidth : Model.sizes["idle"].w
+            suffix: " px"
+            onMoved: function(value) { view.island.changeSetting("collapsedWidth", value) }
           }
         }
 
@@ -412,9 +445,12 @@ Item {
         enabled: view.page === 3
 
         SettingRow {
+          id: modeRow
           island: view.island
           label: "Mode"
+          Caption { text: "hover one to see what it does"; visible: view.island.mode === "" }
           Segmented {
+            id: modeSeg
             anchors.verticalCenter: parent.verticalCenter
             island: view.island
             options: [{ label: "Off", value: "" }].concat(Model.modes.map(function(m) {
@@ -520,7 +556,7 @@ Item {
           width: parent.width
           height: mutedTitle.y + mutedTitle.height + island.s(6)
                   + (entries.length === 0 ? mutedNone.height : mutedFlow.height) + island.s(9)
-          radius: island.s(11)
+          radius: island.innerRadius
           color: Util.alpha(island.fg, 0.05)
           clip: true
 
@@ -614,6 +650,92 @@ Item {
           }
         }
       }
+
+      // ------------------------------------------------------------ Side
+      Column {
+        id: sidePage
+        width: frame.width
+        spacing: view.rowGap
+        enabled: view.page === 4
+
+        SettingRow {
+          island: view.island
+          label: "Side panel"
+          Caption { text: view.island.sideOpen ? "docked on the right edge" : "the island, popped out and docked" }
+          Toggle {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            checked: view.island.sideOpen
+            onToggled: function(value) { view.island.changeSetting("sideOpen", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Clock"
+          Segmented {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            options: Model.clockFaces
+            value: view.island.sideClock
+            onPicked: function(value) { view.island.changeSetting("sideClock", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Show"
+          Caption { text: "Seconds" }
+          Toggle {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            checked: view.island.sideSeconds
+            onToggled: function(value) { view.island.changeSetting("sideSeconds", value) }
+          }
+          Caption { text: "Calendar" }
+          Toggle {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            checked: view.island.sideCalendar
+            onToggled: function(value) { view.island.changeSetting("sideCalendar", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Width"
+          SliderBar {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            from: Model.sideWidthRange.min; to: Model.sideWidthRange.max; step: 10
+            value: view.island.sideWidth
+            suffix: " px"
+            onMoved: function(value) { view.island.changeSetting("sideWidth", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Windows"
+          Caption { text: view.island.sidePush ? "move aside for it" : "it lies over them" }
+          Segmented {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            options: [{ label: "Under", value: false }, { label: "Make room", value: true }]
+            value: view.island.sidePush
+            onPicked: function(value) { view.island.changeSetting("sidePush", value) }
+          }
+        }
+      }
     }
+  }
+
+  // What a mode means, while the pointer is on it.
+  ModeTip {
+    island: view.island
+    over: view.page === 3 ? modeSeg.hoverIndex : -1
+    x: frame.x
+    y: frame.y + modeRow.height + island.s(4)
+    width: frame.width
   }
 }

@@ -206,6 +206,8 @@ Item {
     var n = Number(setting("corners", 50))
     return isFinite(n) ? Math.max(0, Math.min(100, n)) : 50
   }
+  // The cards inside the island and the side panel follow the same dial.
+  readonly property real innerRadius: s(10 * Model.innerRadius(11, roundness)) / 10
   // "thin" and "hairline": the resting island is a line of light, and
   // thickens into the pill as the pointer comes near. Not around a real
   // camera cutout, which it could not hide.
@@ -214,6 +216,9 @@ Item {
     return Model.thinHeight(t) > 0 && !(notchSize.w > 0) ? t : "regular"
   }
   readonly property bool thin: thickness !== "regular"
+  // How wide the collapsed island is ("collapsedWidth"). A real camera
+  // cutout decides that by itself.
+  readonly property real restWidth: notchSize.w > 0 ? 0 : Model.restWidth(setting("collapsedWidth", undefined))
   // The pointer is on the island or in the strip around it (held a moment
   // after it leaves, so brushing past the edge does not make it flutter).
   property bool near: false
@@ -662,13 +667,19 @@ Item {
   function syncBlur(forget) {
     if (!configLoaded) return
     Quickshell.execDetached(["hyprctl", "eval",
-      (forget ? "_G.dynamic_island_blur = nil\n" : "") +
-      "local on = " + (blurBehind ? "true" : "false") + "\n" +
-      "if not _G.dynamic_island_blur then\n" +
-      "  if not on then return end\n" +
-      "  _G.dynamic_island_blur = hl.layer_rule({ match = { namespace = '^dynamic-island$' }, blur = true, ignore_alpha = 0.28 })\n" +
+      (forget ? "_G.dynamic_island_glass = nil\n_G.dynamic_island_side = nil\n_G.dynamic_island_blur = nil\n" : "") +
+      // The side panel slides in by itself: Hyprland leaves its layer be.
+      "if not _G.dynamic_island_side then\n" +
+      "  _G.dynamic_island_side = hl.layer_rule({ match = { namespace = '^dynamic-island-side$' }, no_anim = true, animation = 'none' })\n" +
       "end\n" +
-      "_G.dynamic_island_blur:set_enabled(on)"])
+      // An earlier version's rule, which knew the island only.
+      "if _G.dynamic_island_blur then _G.dynamic_island_blur:set_enabled(false); _G.dynamic_island_blur = nil end\n" +
+      "local on = " + (blurBehind ? "true" : "false") + "\n" +
+      "if not _G.dynamic_island_glass then\n" +
+      "  if not on then return end\n" +
+      "  _G.dynamic_island_glass = hl.layer_rule({ match = { namespace = '^dynamic-island(-side)?$' }, blur = true, ignore_alpha = 0.28 })\n" +
+      "end\n" +
+      "_G.dynamic_island_glass:set_enabled(on)"])
   }
 
   onBlurBehindChanged: syncBlur(false)
@@ -817,7 +828,8 @@ Item {
     if (inboxOpen && inbox.length === 0) collapse()
   }
   // Banners keep what they say to themselves while the screen is shared.
-  readonly property bool previewsHidden: Model.previewsHidden(String(setting("previews", "always")), recordingActivity)
+  readonly property bool previewsHidden: Model.previewsHidden(
+    Model.previewsSetting(String(setting("previews", "always")), mode), recordingActivity)
 
   function notificationOpen(key) {
     notifications.open(key)
@@ -1222,6 +1234,25 @@ Item {
     if (settingsOpen) closeSettings()
     else openSettings()
   }
+  // ---- side panel: the island popped out and docked on the right edge.
+  // It stays where it is put (the choice is saved), so it is a setting.
+  readonly property bool sideOpen: setting("sideOpen", false) === true
+  readonly property int sideWidth: Model.sideWidth(setting("sideWidth", undefined))
+  readonly property bool sidePush: setting("sidePush", false) === true
+  readonly property string sideClock: Model.clockFace(setting("sideClock", "modern"))
+  readonly property bool sideSeconds: setting("sideSeconds", true) !== false
+  readonly property bool sideCalendar: setting("sideCalendar", true) !== false
+
+  function openSide() {
+    collapse()
+    if (!sideOpen) changeSetting("sideOpen", true)
+  }
+  function closeSide() { if (sideOpen) changeSetting("sideOpen", false) }
+  function toggleSide() {
+    if (sideOpen) closeSide()
+    else openSide()
+  }
+
   // Which activity an opened island is about (the bubble's, when the
   // bubble was clicked).
   property string openFocus: ""
@@ -1261,19 +1292,17 @@ Item {
   })
   // The view's size at full thickness, and what it is drawn at: a line
   // while the island is thin and the pointer is elsewhere.
-  readonly property var viewSize: Model.restingSize(fullSize, view, thickness, near || userExpanded)
+  readonly property var viewSize: Model.restingSize(fullSize, view, thickness, near || userExpanded, restWidth)
   readonly property var fullSize: {
-    var v = Model.sizeFor(view, viewCounts, notchSize)
     // The resting pill grows to fit what the ticker is showing, so the
     // island breathes a little as the glances change.
-    if ((view === "idle" || view === "idle-hover") && (idleFace === "ticker" || idleFace === "clock")) {
-      var unit = Style.spacing.scale * scaleFactor
-      var needed = Math.ceil(idleMetrics.advanceWidth / unit) + 44 + (view === "idle-hover" ? 12 : 0)
-      return { w: Math.min(260, Math.max(v.w, needed)), h: v.h, r: v.r }
-    }
-    return v
+    var unit = Style.spacing.scale * scaleFactor
+    var text = idleFace === "ticker" || idleFace === "clock" ? idleMetrics.advanceWidth / unit : 0
+    return Model.collapsedSize(Model.sizeFor(view, viewCounts, notchSize), view, restWidth, text)
   }
-  function slotSize(name) { return Model.sizeFor(name, viewCounts, notchSize) }
+  function slotSize(name) {
+    return Model.collapsedSize(Model.sizeFor(name, viewCounts, notchSize), name, restWidth, 0)
+  }
   readonly property bool showBubble: secondary !== "" && !userExpanded && hud === null
 
   function showHud(next) {
@@ -1523,6 +1552,15 @@ Item {
     function toggle(): string { root.toggleExpanded(); return "ok" }
     // The settings panel (also behind the cog of an opened island).
     function settings(): string { root.openSettings(); return "ok" }
+    // The side panel: toggle | open | close.
+    function side(action: string): string {
+      var a = String(action || "toggle")
+      if (["toggle", "open", "close"].indexOf(a) === -1) return "usage: side toggle|open|close"
+      if (a === "open") root.openSide()
+      else if (a === "close") root.closeSide()
+      else root.toggleSide()
+      return root.sideOpen ? "open" : "closed"
+    }
     // Change one setting, as the panel does: `value` is read as JSON when
     // it is JSON (true, 85, "island") and as plain text otherwise.
     function set(key: string, value: string): string {
@@ -1577,13 +1615,20 @@ Item {
         secondary: root.secondary,
         expanded: root.userExpanded,
         settings: root.settingsOpen,
+        side: { open: root.sideOpen, width: root.sideWidth, push: root.sidePush, clock: root.sideClock,
+                seconds: root.sideSeconds, calendar: root.sideCalendar, top: Math.round(sideDock.islandReach) },
         style: root.notch ? "notch" : "island",
         opacity: Math.round(root.bodyAlpha * 100),
         corners: root.roundness,
         thickness: root.thickness,
+        collapsedWidth: root.restWidth,
+        size: { w: root.viewSize.w, h: root.viewSize.h },
         slim: root.slim,
         near: root.near,
         mode: root.mode,
+        flashing: flashAnim.running,
+        previewsHidden: root.previewsHidden,
+        lastDelivery: notifications.lastDelivery,
         pill: root.idleItems.map(function(item) { return item.text + (item.tail ? " " + item.tail : "") }),
         hud: root.hud ? root.hud.layout : null,
         media: { has: root.hasMedia, playing: root.mediaPlaying, title: root.mediaTitle },
@@ -1636,6 +1681,19 @@ Item {
     for (var i = 0; i < screens.length; i++)
       if (screens[i].name === wanted) return screens[i]
     return screens[0]
+  }
+
+  SideDock {
+    id: sideDock
+    island: root
+    screen: root.targetScreen
+    ready: screenRecovery.ready
+    // The island's body, in the dock's own coordinates: both hang under
+    // the bar, and the dock also under the strip the island reserves.
+    islandReach: {
+      if (island.x + island.width < stage.width - sideDock.reach - root.s(8)) return 0
+      return island.y + island.height - (root.reserveSpace ? win.exclusiveZone : 0)
+    }
   }
 
   PanelWindow {
@@ -2074,7 +2132,7 @@ Item {
           ViewSlot {
             active: root.showing("inbox-expanded")
             width: root.s(root.slotSize("inbox-expanded").w); height: root.s(root.slotSize("inbox-expanded").h)
-            InboxView { anchors.fill: parent; island: root }
+            InboxView { anchors.fill: parent; island: root; cogRoom: root.s(13 + 26 + 4 + 26 + 6) }
           }
 
           ViewSlot {
@@ -2162,6 +2220,27 @@ Item {
 
             Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
             Behavior on rotation { NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutCubic } }
+          }
+
+          // Beside it, the way out: pop the island out into the side panel
+          // docked on the right edge of the screen (and back again).
+          IconButton {
+            readonly property bool shown: root.userExpanded && !root.settingsOpen && !root.settingsLeaving
+              && Model.dockViews.indexOf(root.view) !== -1 && root.shapeSettled
+            x: root.snap(cog.x - width - root.s(4))
+            y: cog.y
+            implicitWidth: root.s(26)
+            glyph: "󱂫"
+            glyphSize: root.f(14)
+            color: root.sideOpen ? root.accentColor : root.fg
+            fontFamily: root.fontFamily
+            held: root.sideOpen
+            opacity: shown ? (hovered || root.sideOpen ? 1 : 0.5) : 0
+            visible: opacity > 0.01
+            enabled: shown
+            onClicked: root.toggleSide()
+
+            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
           }
         }
       }

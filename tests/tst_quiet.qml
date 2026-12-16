@@ -365,12 +365,129 @@ Item {
       compare(Model.setModeMute(clean, "work", "", true), clean)
     }
 
-    function test_flash_only_spares_the_time_sensitive() {
-      verify(Model.flashOnly("flash", { critical: false }))
-      verify(Model.flashOnly("flash", {}))
-      verify(!Model.flashOnly("flash", { critical: true }))
-      verify(!Model.flashOnly("show", {}))
-      verify(!Model.flashOnly(undefined, {}))
+    function test_every_mode_says_what_it_does() {
+      for (var i = 0; i < Model.modes.length; i++) {
+        var m = Model.modes[i]
+        verify(m.about.length > 40, m.value)
+        verify(["", "flash", "hold"].indexOf(m.banners) !== -1, m.value)
+        verify(["", "private"].indexOf(m.previews) !== -1, m.value)
+      }
+      verify(Model.noModeAbout.length > 20)
+    }
+
+    function test_the_quiet_list_in_words() {
+      var saved = Model.setModeMute(Model.setModeMute(null, "work", "Steam", true), "work", "Discord", true)
+      compare(Model.modeQuietLine(saved, "work"), "Silenced for Work: Discord, Steam.")
+      verify(Model.modeQuietLine(saved, "play").indexOf("No apps are silenced for Play") === 0)
+      compare(Model.modeQuietLine(saved, ""), "")
+      compare(Model.modeQuietLine(null, "nope"), "")
+    }
+  }
+
+  // What each mode promises, checked the way an arriving notification is
+  // decided: Model.delivery is what Notifications.qml asks.
+  TestCase {
+    name: "Delivery"
+
+    readonly property var plain: ({ app: "Signal", critical: false })
+    readonly property var urgent: ({ app: "Calendar", critical: true })
+    readonly property var toast: ({ app: "omarchy-action", critical: false })
+
+    function how(entry, state) {
+      var st = { dnd: false, bypassesDnd: false, muted: {}, modeMuted: Model.modeMutes(null), mode: "", banners: "show", now: 1000 }
+      for (var k in (state || {})) st[k] = state[k]
+      return Model.delivery(entry, st)
+    }
+
+    function test_no_mode_follows_the_settings() {
+      compare(how(plain), "banner")
+      compare(how(plain, { banners: "flash" }), "flash")
+      compare(how(urgent, { banners: "flash" }), "banner")
+      compare(how(plain, { banners: "nonsense" }), "banner")
+    }
+
+    function test_work_turns_banners_into_a_flash() {
+      compare(how(plain, { mode: "work" }), "flash")
+      compare(how(plain, { mode: "work", banners: "flash" }), "flash")
+      // Time-sensitive ones still show.
+      compare(how(urgent, { mode: "work" }), "banner")
+    }
+
+    function test_work_hides_previews_while_the_screen_is_recorded() {
+      compare(Model.previewsSetting("always", "work"), "private")
+      verify(Model.previewsHidden(Model.previewsSetting("always", "work"), true))
+      verify(!Model.previewsHidden(Model.previewsSetting("always", "work"), false))
+      // The other modes leave previews as set, and no mode shows more than
+      // the setting does.
+      compare(Model.previewsSetting("always", "personal"), "always")
+      compare(Model.previewsSetting("always", "play"), "always")
+      compare(Model.previewsSetting("always", ""), "always")
+      compare(Model.previewsSetting("private", "personal"), "private")
+      compare(Model.previewsSetting("never", "work"), "never")
+      compare(Model.previewsSetting("never", "personal"), "never")
+    }
+
+    function test_personal_changes_nothing_but_its_quiet_list() {
+      compare(how(plain, { mode: "personal" }), "banner")
+      compare(how(plain, { mode: "personal", banners: "flash" }), "flash")
+      compare(how(urgent, { mode: "personal" }), "banner")
+      var quiet = Model.setModeMute(null, "personal", "Slack", true)
+      compare(how({ app: "Slack" }, { mode: "personal", modeMuted: quiet }), "hold")
+      compare(how({ app: "Signal" }, { mode: "personal", modeMuted: quiet }), "banner")
+    }
+
+    function test_play_holds_everything_but_the_time_sensitive() {
+      compare(how(plain, { mode: "play" }), "hold")
+      compare(how(plain, { mode: "play", banners: "flash" }), "hold")
+      compare(how(urgent, { mode: "play" }), "banner")
+    }
+
+    function test_a_modes_quiet_list_is_only_for_that_mode() {
+      var quiet = Model.setModeMute(null, "work", "Steam", true)
+      compare(how({ app: "Steam" }, { mode: "work", modeMuted: quiet }), "hold")
+      // Even a time-sensitive one: silenced means silenced.
+      compare(how({ app: "Steam", critical: true }, { mode: "work", modeMuted: quiet }), "hold")
+      compare(how({ app: "Steam" }, { mode: "personal", modeMuted: quiet }), "banner")
+      compare(how({ app: "Steam" }, { mode: "", modeMuted: quiet }), "banner")
+    }
+
+    function test_do_not_disturb_and_mutes_come_first() {
+      compare(how(plain, { dnd: true }), "hold")
+      compare(how(urgent, { dnd: true }), "hold")
+      compare(how(urgent, { dnd: true, bypassesDnd: true }), "banner")
+      compare(how(plain, { muted: { Signal: 0 } }), "hold")
+      compare(how(plain, { muted: { Signal: 5000 } }), "hold")
+      compare(how(plain, { muted: { Signal: 500 } }), "banner")
+      compare(how(plain, { dnd: true, mode: "work" }), "hold")
+    }
+
+    function test_omarchys_own_toasts_always_show() {
+      compare(how(toast), "banner")
+      compare(how(toast, { banners: "flash" }), "banner")
+      compare(how(toast, { mode: "work" }), "banner")
+      compare(how(toast, { mode: "play" }), "banner")
+      compare(how({ app: "notify-send" }, { mode: "play" }), "banner")
+    }
+
+    function test_with_the_side_panel_out_arrivals_land_in_its_list() {
+      // A flash says so; nothing drops out of the island over your work.
+      compare(how(plain, { panel: true }), "flash")
+      compare(how(plain, { panel: true, mode: "personal" }), "flash")
+      // The quieter answers still win.
+      compare(how(plain, { panel: true, mode: "play" }), "hold")
+      compare(how(plain, { panel: true, dnd: true }), "hold")
+      compare(how(plain, { panel: true, muted: { Signal: 0 } }), "hold")
+      // And what always shows still shows.
+      compare(how(urgent, { panel: true }), "banner")
+      compare(how(toast, { panel: true }), "banner")
+      // Anything but true is not "out".
+      compare(how(plain, { panel: "yes" }), "banner")
+    }
+
+    function test_nothing_to_go_on_is_a_banner() {
+      compare(Model.delivery(null, null), "banner")
+      compare(Model.delivery({}, {}), "banner")
+      compare(how(plain, { mode: "sleep" }), "banner")
     }
   }
 }

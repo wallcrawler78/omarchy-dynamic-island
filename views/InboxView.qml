@@ -16,8 +16,14 @@ Item {
   readonly property int count: island.inbox.length
   readonly property int pad: island.s(14)
   readonly property int rowGap: island.s(Model.inboxRowGap)
-  // Room kept clear for the settings cog in the island's corner.
-  readonly property int cogRoom: island.s(13 + 26 + 6)
+  // Room kept clear for the buttons in the corner (the cog, the way out to
+  // the side panel).
+  property int cogRoom: island.s(13 + 26 + 6)
+  // Space left between the header and the list, for whoever fills it.
+  property real headRoom: 0
+  // A tall place to be in (the side panel): the empty state sits in the
+  // middle of it.
+  property bool roomy: false
   property double now: Date.now()
   // The notification whose row is asking how long to mute its app.
   property int muteKey: -1
@@ -129,16 +135,31 @@ Item {
   }
 
   // ----------------------------------------------------------------- empty
-  Text {
+  Column {
     visible: view.count === 0
     anchors.horizontalCenter: parent.horizontalCenter
-    y: header.y + header.height + island.s(12)
-    text: island.doNotDisturb ? "Nothing waiting. Banners are silenced." : "No notifications"
-    textFormat: Text.PlainText
-    renderType: Text.NativeRendering
-    font.family: island.textFamily
-    font.pixelSize: island.f(12)
-    color: island.fgDim
+    y: view.roomy ? Math.round(list.y + (list.height - height) / 2) : header.y + header.height + island.s(12) + view.headRoom
+    spacing: island.s(10)
+
+    Text {
+      visible: view.roomy
+      anchors.horizontalCenter: parent.horizontalCenter
+      text: island.doNotDisturb ? "󰂛" : "󰂚"
+      textFormat: Text.PlainText
+      font.family: island.fontFamily
+      font.pixelSize: island.f(30)
+      color: Util.alpha(island.fg, 0.16)
+    }
+
+    Text {
+      anchors.horizontalCenter: parent.horizontalCenter
+      text: island.doNotDisturb ? "Nothing waiting. Banners are silenced." : "No notifications"
+      textFormat: Text.PlainText
+      renderType: Text.NativeRendering
+      font.family: island.textFamily
+      font.pixelSize: island.f(12)
+      color: island.fgDim
+    }
   }
 
   // ------------------------------------------------------------------ rows
@@ -146,7 +167,7 @@ Item {
     id: list
     visible: view.count > 0
     x: view.pad
-    y: header.y + header.height + island.s(8)
+    y: header.y + header.height + island.s(8) + view.headRoom
     width: parent.width - view.pad * 2
     height: parent.height - y - view.pad
     clip: true

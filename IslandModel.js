@@ -738,9 +738,16 @@ var defaultSettings = {
   notificationSound: false,
   corners: 50,
   thickness: "regular",
+  collapsedWidth: 126,
   liquid: true,
   banners: "show",
   idleShow: ["time", "date", "battery", "event", "status"],
+  sideOpen: false,
+  sideWidth: 360,
+  sidePush: false,
+  sideClock: "modern",
+  sideSeconds: true,
+  sideCalendar: true,
   osd: true,
   volume: true,
   brightness: true,
@@ -871,6 +878,14 @@ function cornerRadius(base, height, roundness) {
   return mix(Math.min(full, crispRadius), full, f)
 }
 
+// The cards inside (inbox rows, settings rows, the side panel's widgets)
+// follow the same dial: `base` is what they are at the default setting.
+function innerRadius(base, roundness) {
+  var n = Number(roundness)
+  var f = isFinite(n) ? Math.max(0, Math.min(100, n)) / 50 : 1
+  return Math.round((Number(base) || 0) * Math.max(0.3, Math.min(1.4, f)) * 10) / 10
+}
+
 // Thickness: the resting island can be a thin line of light that thickens
 // into the usual pill as the pointer comes near. Only the compact views
 // slim down; banners, HUDs and anything opened are always full size.
@@ -888,10 +903,43 @@ function isSlim(view, thickness, near) {
   return thinHeight(thickness) > 0 && !near && thinViews.indexOf(view) !== -1
 }
 
-function restingSize(size, view, thickness, near) {
+// `width` is the collapsed width the user set (see collapsedSize): the line
+// is that long, whatever the pill would have needed for its content.
+function restingSize(size, view, thickness, near, width) {
   if (!isSlim(view, thickness, near)) return size
   var h = thinHeight(thickness)
-  return { w: Math.min(size.w, thinWidth), h: h, r: h / 2 }
+  return { w: Math.min(size.w, width > 0 ? width : thinWidth), h: h, r: h / 2 }
+}
+
+// How wide the collapsed island is: the "collapsedWidth" setting, in pixels
+// before scaling. Anything unusable is the pill's own width.
+var collapsedWidthRange = { min: 40, max: 400 }
+function restWidth(value) {
+  var n = typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN
+  if (!isFinite(n)) return sizes["idle"].w
+  return Math.max(collapsedWidthRange.min, Math.min(collapsedWidthRange.max, Math.round(n)))
+}
+
+// A collapsed view at the width the user set (`width`; 0 leaves the view's
+// own, as around a real camera cutout). The resting pill is that wide, and
+// wider when what it shows (`textWidth`) needs the room, with less padding
+// the narrower it is asked to be. A compact activity (music, a timer) keeps
+// the width its content needs and is never narrower than the pill, so the
+// island does not shrink when something starts.
+function collapsedSize(size, view, width, textWidth) {
+  if (thinViews.indexOf(view) === -1) return size
+  var set = Number(width) > 0
+  if (view === "idle" || view === "idle-hover") {
+    var hover = view === "idle-hover" ? 12 : 0
+    var base = set ? Number(width) : size.w - hover
+    var w = base
+    if (textWidth > 0) {
+      var pad = Math.max(20, Math.min(44, 44 * base / sizes["idle"].w))
+      w = Math.min(Math.max(260, base), Math.max(base, Math.ceil(textWidth + pad)))
+    }
+    return { w: w + hover, h: size.h, r: size.r }
+  }
+  return set && width > size.w ? { w: Number(width), h: size.h, r: size.r } : size
 }
 
 // Liquid: while the island is slid along the edge its bottom trails behind
@@ -1288,14 +1336,29 @@ function idleItems(show, facts) {
 }
 
 // ------------------------------------------------------------------
-// Modes: what you are doing. Each has its own list of apps it keeps quiet,
-// and the pill can say which one is on.
+// Modes: what you are doing. A mode only ever makes the island quieter
+// than its settings, never louder. Each one has:
+//   banners   what it does to ordinary banners: "flash" (the island's light
+//             flashes and the notification waits in the inbox), "hold" (it
+//             waits and nothing shows), or "" (as the settings say);
+//   previews  "private" hides a banner's text while the screen is recorded;
+//   about     what it means, in words, for whoever is choosing;
+//   brief     the same in two or three words.
+// and its own list of apps it keeps silent (see modeMutes). Time-sensitive
+// notifications show in every mode. delivery() is where this is applied.
 // ------------------------------------------------------------------
 var modes = [
-  { value: "work", label: "Work", glyph: "󰃖", color: "#0a84ff" },
-  { value: "personal", label: "Personal", glyph: "󰋜", color: "#30d158" },
-  { value: "play", label: "Play", glyph: "󰊗", color: "#bf5af2" }
+  { value: "work", label: "Work", glyph: "󰃖", color: "#0a84ff",
+    banners: "flash", previews: "private", brief: "banners flash",
+    about: "Heads down. Banners shrink to a flash of the island's light and wait in the inbox, and previews are hidden while your screen is recorded. Time-sensitive notifications still show." },
+  { value: "personal", label: "Personal", glyph: "󰋜", color: "#30d158",
+    banners: "", previews: "", brief: "",
+    about: "Off the clock. Notifications arrive just as you have set them here, except from the apps you silence for Personal, such as work chat and mail." },
+  { value: "play", label: "Play", glyph: "󰊗", color: "#bf5af2",
+    banners: "hold", previews: "", brief: "nothing pops up",
+    about: "Do not interrupt. Nothing pops up, flashes or chimes: it all waits in the inbox. Only time-sensitive notifications show." }
 ]
+var noModeAbout = "No mode. Notifications arrive just as they are set here."
 
 function modeInfo(name) {
   var key = String(name || "").trim().toLowerCase()
@@ -1333,8 +1396,199 @@ function setModeMute(saved, mode, app, on) {
   return out
 }
 
-// A banner in "flash" style is only a flash of the island's light, unless
-// it is time-sensitive.
-function flashOnly(style, entry) {
-  return String(style) === "flash" && !(entry && entry.critical)
+// The apps a mode keeps silent, as a sentence for whoever is choosing it.
+function modeQuietLine(saved, mode) {
+  var info = modeInfo(mode)
+  if (!info) return ""
+  var apps = Object.keys(modeMutes(saved)[info.value]).sort()
+  if (apps.length === 0)
+    return "No apps are silenced for " + info.label + " yet. To add one, switch " + info.label
+      + " on and use the bell on its notification in the inbox."
+  return "Silenced for " + info.label + ": " + apps.join(", ") + "."
+}
+
+// What becomes of a notification that has just arrived:
+//   "banner"  it drops out of the island;
+//   "flash"   the island's light flashes and it waits in the inbox;
+//   "hold"    it waits in the inbox and nothing shows.
+// `state`: dnd, bypassesDnd (this one is let through Do Not Disturb), muted
+// and modeMuted (the quiet lists), mode, banners (the setting), panel (the
+// side panel is out), now.
+function delivery(entry, state) {
+  var e = entry || {}
+  var st = state || {}
+  if (st.dnd && !st.bypassesDnd) return "hold"
+  if (isMuted(st.muted, e.app, st.now) || isModeMuted(st.modeMuted, st.mode, e.app)) return "hold"
+  // Time-sensitive ones always show, and so do Omarchy's own passing toasts:
+  // they answer something you just did and have nowhere to wait.
+  if (e.critical === true || isEphemeralApp(e.app)) return "banner"
+  var info = modeInfo(st.mode)
+  if (info && info.banners === "hold") return "hold"
+  if (String(st.banners) === "flash" || (info && info.banners === "flash")) return "flash"
+  // The side panel is out: it lands in the list there, with a flash to say so.
+  if (st.panel === true) return "flash"
+  return "banner"
+}
+
+// The "previews" setting as the mode tightens it: a mode can hide previews
+// while the screen is recorded, and never shows more than the setting does.
+function previewsSetting(setting, mode) {
+  if (setting === "never") return "never"
+  var info = modeInfo(mode)
+  if (setting === "private" || (info && info.previews === "private")) return "private"
+  return "always"
+}
+
+// ---------------------------------------------------------------------
+// The side panel: the island popped out and docked against the right edge
+// of the screen. Notifications on top, then the month, then the time.
+// ---------------------------------------------------------------------
+
+// Opened views that offer the way out to the side panel (beside the cog).
+var dockViews = ["idle-expanded", "media-expanded", "inbox-expanded", "clock-expanded",
+                 "outputs-expanded", "calendar-expanded"]
+
+var sideWidthRange = { min: 300, max: 520 }
+function sideWidth(value) {
+  var ok = typeof value === "number" || (typeof value === "string" && value.trim() !== "")
+  var n = ok ? Number(value) : NaN
+  if (!isFinite(n)) return defaultSettings.sideWidth
+  return Math.round(Math.max(sideWidthRange.min, Math.min(sideWidthRange.max, n)))
+}
+
+// The clock at the foot of the panel, and how tall each face stands.
+var clockFaces = [
+  { value: "modern", label: "Modern", h: 96 },
+  { value: "analog", label: "Analog", h: 148 },
+  { value: "retro", label: "Retro", h: 122 },
+  { value: "flip", label: "Flip", h: 126 }
+]
+function clockFaceInfo(value) {
+  for (var i = 0; i < clockFaces.length; i++) if (clockFaces[i].value === value) return clockFaces[i]
+  return clockFaces[0]
+}
+function clockFace(value) { return clockFaceInfo(String(value)).value }
+function nextClockFace(value) {
+  var now = clockFace(value)
+  for (var i = 0; i < clockFaces.length; i++)
+    if (clockFaces[i].value === now) return clockFaces[(i + 1) % clockFaces.length].value
+  return clockFaces[0].value
+}
+
+// How far round each hand is, in degrees from twelve. The hour and minute
+// hands creep between their marks the way a real movement does.
+function clockHands(hours, minutes, seconds) {
+  var h = Number(hours) || 0, m = Number(minutes) || 0, sec = Number(seconds) || 0
+  return {
+    hour: ((h % 12) + m / 60 + sec / 3600) * 30,
+    minute: (m + sec / 60) * 6,
+    second: sec * 6
+  }
+}
+
+// The time in pieces, for faces that set each piece on its own.
+// `ampm`: a twelve-hour clock ("1:05 PM") instead of "13:05".
+function clockParts(hours, minutes, seconds, ampm) {
+  var h = Math.max(0, Math.min(23, Math.floor(Number(hours) || 0)))
+  var m = Math.max(0, Math.min(59, Math.floor(Number(minutes) || 0)))
+  var sec = Math.max(0, Math.min(59, Math.floor(Number(seconds) || 0)))
+  var shown = ampm ? (h % 12 === 0 ? 12 : h % 12) : h
+  function two(n) { return n < 10 ? "0" + n : String(n) }
+  return {
+    hour: String(shown),
+    // Two places: a blank, not a zero, leads a twelve-hour clock.
+    hour2: ampm ? (shown < 10 ? " " + shown : String(shown)) : two(shown),
+    minute: two(m),
+    second: two(sec),
+    suffix: ampm ? (h < 12 ? "AM" : "PM") : ""
+  }
+}
+
+// How many weeks a month takes up on the grid (4 to 6), with the week
+// starting on `firstWeekday` (0 Sunday, 1 Monday).
+function weeksIn(year, monthIndex, firstWeekday) {
+  var lead = (new Date(year, monthIndex, 1).getDay() - (Number(firstWeekday) || 0) + 7) % 7
+  var days = new Date(year, monthIndex + 1, 0).getDate()
+  return Math.ceil((lead + days) / 7)
+}
+
+// What the panel has room for under the notifications, which always keep
+// at least `sideListMin`. The clock is the last to go, the day's events the
+// first. Sizes are in unscaled pixels.
+//   opts: clock (face height, 0 for none), calendar (wanted), weeks, events
+//   -> { clock, calendar, agenda (event rows shown; -1: no room for the day) }
+var sideHead = 82          // header and the mode row
+var sideListMin = 150
+var sideGap = 8
+var sideMonthBase = 66     // month title, weekday letters and padding
+var sideWeek = 26
+var sideDayHead = 26
+var sideEventRow = 32
+var sideEventsMax = 3
+function sideLayout(height, opts) {
+  var o = opts || {}
+  var room = (Number(height) || 0) - sideHead - sideListMin
+  var out = { clock: false, calendar: false, agenda: -1 }
+  var clock = Number(o.clock) || 0
+  if (clock > 0 && room >= clock + sideGap) { out.clock = true; room -= clock + sideGap }
+  if (o.calendar === false) return out
+  var month = sideMonthBase + Math.max(4, Math.min(6, Number(o.weeks) || 6)) * sideWeek
+  if (room < month + sideGap) return out
+  out.calendar = true
+  room -= month + sideGap
+  if (room < sideDayHead + sideEventRow) return out
+  var want = Math.max(1, Math.min(sideEventsMax, Number(o.events) || 0))
+  out.agenda = Math.max(1, Math.min(want, Math.floor((room - sideDayHead) / sideEventRow)))
+  return out
+}
+function sideCalendarHeight(layout, weeks) {
+  if (!layout || !layout.calendar) return 0
+  var h = sideMonthBase + Math.max(4, Math.min(6, Number(weeks) || 6)) * sideWeek
+  return layout.agenda >= 0 ? h + sideDayHead + layout.agenda * sideEventRow : h
+}
+
+// A seven-segment digit, for the retro face. Segments are lettered the
+// usual way: a top, b and c down the right, d bottom, e and f up the left,
+// g across the middle.
+var segmentsOf = {
+  "0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg",
+  "5": "acdfg", "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg",
+  "-": "g", " ": ""
+}
+function segments(ch) {
+  var key = String(ch)
+  return Object.prototype.hasOwnProperty.call(segmentsOf, key) ? segmentsOf[key] : ""
+}
+
+// The outline of those segments as one SVG path, in a box `w` by `h`:
+// `t` is how thick a segment is, `gap` the slit between neighbours, `slant`
+// how far the top leans to the right (the italic of an LED display).
+function segmentPath(lit, w, h, t, gap, slant) {
+  var letters = String(lit || "")
+  var half = t / 2
+  var mid = h / 2
+  var lean = Number(slant) || 0
+  function at(x, y) {
+    var sx = x + (mid - y) * lean
+    return (Math.round(sx * 100) / 100) + " " + (Math.round(y * 100) / 100)
+  }
+  // A bar from one joint to the next, pointed at both ends.
+  function across(y) {
+    var x0 = half + gap, x1 = w - half - gap
+    return "M " + at(x0, y) + " L " + at(x0 + half, y - half) + " L " + at(x1 - half, y - half)
+      + " L " + at(x1, y) + " L " + at(x1 - half, y + half) + " L " + at(x0 + half, y + half) + " Z"
+  }
+  function down(x, y0, y1) {
+    var a = y0 + gap, b = y1 - gap
+    return "M " + at(x, a) + " L " + at(x + half, a + half) + " L " + at(x + half, b - half)
+      + " L " + at(x, b) + " L " + at(x - half, b - half) + " L " + at(x - half, a + half) + " Z"
+  }
+  var parts = {
+    a: across(half), g: across(mid), d: across(h - half),
+    f: down(half, half, mid), b: down(w - half, half, mid),
+    e: down(half, mid, h - half), c: down(w - half, mid, h - half)
+  }
+  var out = []
+  for (var i = 0; i < letters.length; i++) if (parts[letters.charAt(i)]) out.push(parts[letters.charAt(i)])
+  return out.join(" ")
 }

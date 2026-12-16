@@ -54,6 +54,8 @@ Item {
   // The mode you are in ("work", "personal", "play", or "" for none), and
   // the apps each mode keeps quiet: { mode: { app: true } }.
   property string mode: ""
+  // What became of the newest notification: "banner", "flash" or "hold".
+  property string lastDelivery: ""
   property var modeMuted: Model.modeMutes(null)
   property int serial: 0
   property bool tearingDown: false
@@ -94,19 +96,24 @@ Item {
     inbox = inbox.filter(function(e) { return e.ref !== n })
     if (inbox.length !== before) saveInbox()
 
-    if ((doNotDisturb && !bypassesDnd(entry)) || Model.isMuted(muted, entry.app, Date.now())
-        || Model.isModeMuted(modeMuted, mode, entry.app)) {
-      // Silenced: no banner, straight to the inbox so nothing is missed.
+    // Do Not Disturb, the quiet lists, the mode and the banner style decide
+    // what becomes of it; whatever shows no banner waits in the inbox so
+    // nothing is missed (Omarchy's passing toasts have nowhere to wait).
+    var how = Model.delivery(entry, {
+      dnd: doNotDisturb, bypassesDnd: bypassesDnd(entry),
+      muted: muted, modeMuted: modeMuted, mode: mode,
+      banners: island ? island.setting("banners", "show") : "show",
+      panel: island ? island.sideOpen === true : false,
+      now: Date.now()
+    })
+    lastDelivery = how
+    if (how !== "banner") {
       if (Model.isEphemeralApp(entry.app)) n.tracked = false
       else addToInbox(entry)
-      return
-    }
-    // Banners as a flash: the island lights up and the notification waits in
-    // the inbox. Not Omarchy's own passing toasts, which have nowhere to wait.
-    if (island && Model.flashOnly(island.setting("banners", "show"), entry) && !Model.isEphemeralApp(entry.app)) {
-      addToInbox(entry)
-      island.flash(entry.critical)
-      chime()
+      if (how === "flash") {
+        if (island) island.flash(entry.critical)
+        chime()
+      }
       return
     }
     banners = [entry].concat(banners)
@@ -429,6 +436,7 @@ Item {
       key: "mode",
       layout: "label",
       label: info ? info.label + " mode" : "No mode",
+      valueText: info ? info.brief : "",
       icon: info ? info.glyph : "󰧟",
       color: info ? info.color : island.fg,
       duration: 1600

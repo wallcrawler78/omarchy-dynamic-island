@@ -14,7 +14,7 @@ Rectangle {
 
   width: parent ? parent.width : 0
   height: island.s(31)
-  radius: island.s(11)
+  radius: island.innerRadius
   color: Util.alpha(island.fg, 0.05)
   opacity: available ? 1 : 0.4
   enabled: available

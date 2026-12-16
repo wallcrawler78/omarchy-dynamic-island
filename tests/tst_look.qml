@@ -253,6 +253,82 @@ Item {
   }
 
   TestCase {
+    name: "Width"
+
+    readonly property var pill: ({ w: 126, h: 32, r: 16 })
+    readonly property var hover: ({ w: 138, h: 34, r: 17 })
+
+    function test_the_setting_is_kept_in_range() {
+      compare(Model.restWidth(200), 200)
+      compare(Model.restWidth("180"), 180)
+      compare(Model.restWidth(199.6), 200)
+      compare(Model.restWidth(5), Model.collapsedWidthRange.min)
+      compare(Model.restWidth(9000), Model.collapsedWidthRange.max)
+      compare(Model.restWidth(undefined), 126)
+      compare(Model.restWidth(null), 126)
+      compare(Model.restWidth(""), 126)
+      compare(Model.restWidth("wide"), 126)
+      compare(Model.restWidth(true), 126)
+      compare(Model.defaultSettings.collapsedWidth, 126)
+    }
+
+    function test_the_pill_is_as_wide_as_it_is_set() {
+      compare(Model.collapsedSize(pill, "idle", 220, 0).w, 220)
+      compare(Model.collapsedSize(pill, "idle", 60, 0).w, 60)
+      compare(Model.collapsedSize(pill, "idle", 220, 0).h, 32)
+      // Hovered it is a little wider still.
+      compare(Model.collapsedSize(hover, "idle-hover", 220, 0).w, 232)
+    }
+
+    function test_the_default_is_what_it_always_was() {
+      compare(Model.collapsedSize(pill, "idle", 126, 0).w, 126)
+      compare(Model.collapsedSize(hover, "idle-hover", 126, 0).w, 138)
+      // Short text leaves it alone; long text widens it, 22 a side.
+      compare(Model.collapsedSize(pill, "idle", 126, 40).w, 126)
+      compare(Model.collapsedSize(pill, "idle", 126, 130).w, 174)
+      compare(Model.collapsedSize(pill, "idle", 126, 900).w, 260)
+    }
+
+    function test_never_narrower_than_what_it_shows() {
+      var w = Model.collapsedSize(pill, "idle", 40, 50).w
+      verify(w >= 50 + 20, "got " + w)
+      verify(w < 50 + 44)
+      // Nothing to show (the lens, or plain): exactly as set.
+      compare(Model.collapsedSize(pill, "idle", 40, 0).w, 40)
+    }
+
+    function test_an_activity_is_never_narrower_than_the_pill() {
+      var media = { w: 300, h: 32, r: 16 }
+      compare(Model.collapsedSize(media, "media", 126, 0).w, 300)
+      compare(Model.collapsedSize(media, "media", 360, 0).w, 360)
+      compare(Model.collapsedSize(media, "media", 60, 0).w, 300)
+    }
+
+    function test_banners_and_opened_views_keep_their_width() {
+      var banner = { w: 404, h: 78, r: 34 }
+      compare(Model.collapsedSize(banner, "notification", 60, 0), banner)
+      compare(Model.collapsedSize(banner, "settings", 400, 0), banner)
+      compare(Model.collapsedSize({ w: 0, h: 32, r: 16 }, "hidden", 200, 0).w, 0)
+    }
+
+    function test_around_a_camera_cutout_the_cutout_decides() {
+      var cut = { w: 200, h: 38, r: 10 }
+      compare(Model.collapsedSize(cut, "idle", 0, 0).w, 200)
+      compare(Model.collapsedSize({ w: 212, h: 38, r: 10 }, "idle-hover", 0, 0).w, 212)
+      compare(Model.collapsedSize(cut, "media", 0, 0), cut)
+    }
+
+    function test_a_thin_island_is_a_line_of_that_width() {
+      compare(Model.restingSize(pill, "idle", "thin", false, 220).w, 126)
+      compare(Model.restingSize({ w: 220, h: 32, r: 16 }, "idle", "thin", false, 220).w, 220)
+      compare(Model.restingSize({ w: 300, h: 32, r: 16 }, "media", "thin", false, 80).w, 80)
+      compare(Model.restingSize({ w: 300, h: 32, r: 16 }, "media", "hairline", false, 80).h, 4)
+      // Near the pointer it is the full view again.
+      compare(Model.restingSize({ w: 300, h: 32, r: 16 }, "media", "thin", true, 80).w, 300)
+    }
+  }
+
+  TestCase {
     name: "Liquid"
 
     function test_the_lean_follows_the_lag_and_is_kept_small() {
@@ -455,6 +531,220 @@ Item {
       compare(missing.indexOf("flare"), -1)
       compare(missing.indexOf("blur"), -1)
       verify(missing.indexOf("accent") !== -1)
+    }
+  }
+
+  TestCase {
+    name: "SidePanel"
+
+    function test_width_stays_in_range() {
+      compare(Model.sideWidth(360), 360)
+      compare(Model.sideWidth("420"), 420)
+      compare(Model.sideWidth(10), Model.sideWidthRange.min)
+      compare(Model.sideWidth(5000), Model.sideWidthRange.max)
+      compare(Model.sideWidth(undefined), 360)
+      compare(Model.sideWidth(""), 360)
+      compare(Model.sideWidth("wide"), 360)
+      compare(Model.sideWidth(null), 360)
+    }
+
+    function test_clock_faces() {
+      compare(Model.clockFaces.map(function(f) { return f.value }), ["modern", "analog", "retro", "flip"])
+      compare(Model.clockFace("retro"), "retro")
+      compare(Model.clockFace("sundial"), "modern")
+      compare(Model.clockFace(undefined), "modern")
+      compare(Model.clockFace("constructor"), "modern")
+      // Clicking the clock goes round all of them and back.
+      compare(Model.nextClockFace("modern"), "analog")
+      compare(Model.nextClockFace("analog"), "retro")
+      compare(Model.nextClockFace("retro"), "flip")
+      compare(Model.nextClockFace("flip"), "modern")
+      compare(Model.nextClockFace("sundial"), "analog")
+      // Every face says how tall it stands.
+      for (var i = 0; i < Model.clockFaces.length; i++) verify(Model.clockFaces[i].h > 60)
+    }
+
+    function test_hands() {
+      compare(Model.clockHands(0, 0, 0), { hour: 0, minute: 0, second: 0 })
+      compare(Model.clockHands(3, 0, 0), { hour: 90, minute: 0, second: 0 })
+      compare(Model.clockHands(15, 0, 0).hour, 90)
+      compare(Model.clockHands(6, 30, 0), { hour: 195, minute: 180, second: 0 })
+      // The minute hand creeps with the seconds, the hour hand with both.
+      compare(Model.clockHands(0, 0, 30).minute, 3)
+      compare(Model.clockHands(0, 0, 30).second, 180)
+      fuzzyCompare(Model.clockHands(1, 30, 30).hour, 45.25, 0.0001)
+      compare(Model.clockHands("x", null, undefined), { hour: 0, minute: 0, second: 0 })
+    }
+
+    function test_time_in_pieces() {
+      var pm = Model.clockParts(13, 5, 9, true)
+      compare(pm.hour, "1"); compare(pm.hour2, " 1"); compare(pm.minute, "05")
+      compare(pm.second, "09"); compare(pm.suffix, "PM")
+      compare(Model.clockParts(0, 0, 0, true).hour, "12")
+      compare(Model.clockParts(0, 0, 0, true).suffix, "AM")
+      compare(Model.clockParts(12, 0, 0, true).hour, "12")
+      compare(Model.clockParts(12, 0, 0, true).suffix, "PM")
+      compare(Model.clockParts(23, 59, 59, true).hour2, "11")
+      var day = Model.clockParts(7, 5, 9, false)
+      compare(day.hour, "7"); compare(day.hour2, "07"); compare(day.suffix, "")
+      compare(Model.clockParts(0, 0, 0, false).hour2, "00")
+      // Nonsense is held inside a day.
+      compare(Model.clockParts(99, 99, 99, false).hour2, "23")
+      compare(Model.clockParts(-4, -1, -1, false).minute, "00")
+    }
+
+    function test_weeks_in_a_month() {
+      // December 2026 starts on a Tuesday.
+      compare(Model.weeksIn(2026, 11, 0), 5)
+      compare(Model.weeksIn(2026, 11, 1), 5)
+      // February 2026 starts on a Sunday: four weeks exactly, Sunday first.
+      compare(Model.weeksIn(2026, 1, 0), 4)
+      compare(Model.weeksIn(2026, 1, 1), 5)
+      // May 2027 starts on a Saturday: six weeks, either way.
+      compare(Model.weeksIn(2027, 4, 0), 6)
+      compare(Model.weeksIn(2027, 4, 1), 6)
+    }
+
+    function test_a_tall_panel_shows_everything() {
+      var l = Model.sideLayout(1300, { clock: 96, weeks: 5, events: 2 })
+      compare(l.clock, true)
+      compare(l.calendar, true)
+      compare(l.agenda, 2)
+      compare(Model.sideCalendarHeight(l, 5), Model.sideMonthBase + 5 * Model.sideWeek + Model.sideDayHead + 2 * Model.sideEventRow)
+    }
+
+    function test_the_day_never_shows_more_than_a_few_events() {
+      compare(Model.sideLayout(2000, { clock: 96, weeks: 5, events: 12 }).agenda, Model.sideEventsMax)
+      // An empty day still gets a line ("Nothing scheduled").
+      compare(Model.sideLayout(2000, { clock: 96, weeks: 5, events: 0 }).agenda, 1)
+    }
+
+    function test_a_shorter_panel_gives_up_the_day_then_the_month_then_the_clock() {
+      var clock = 96
+      var month = Model.sideMonthBase + 5 * Model.sideWeek + Model.sideGap
+      var base = Model.sideHead + Model.sideListMin + clock + Model.sideGap
+      // Room for the month and one event exactly.
+      var one = Model.sideLayout(base + month + Model.sideDayHead + Model.sideEventRow, { clock: clock, weeks: 5, events: 3 })
+      compare(one.calendar, true); compare(one.agenda, 1)
+      // A little less: the month alone.
+      var none = Model.sideLayout(base + month + Model.sideDayHead + Model.sideEventRow - 1, { clock: clock, weeks: 5, events: 3 })
+      compare(none.calendar, true); compare(none.agenda, -1)
+      compare(Model.sideCalendarHeight(none, 5), Model.sideMonthBase + 5 * Model.sideWeek)
+      // Less still: the clock alone.
+      var bare = Model.sideLayout(base + month - 1, { clock: clock, weeks: 5, events: 3 })
+      compare(bare.clock, true); compare(bare.calendar, false)
+      compare(Model.sideCalendarHeight(bare, 5), 0)
+      // And then only the notifications, which always keep their room.
+      var list = Model.sideLayout(base - 1, { clock: clock, weeks: 5, events: 3 })
+      compare(list.clock, false); compare(list.calendar, false)
+    }
+
+    function test_the_month_can_be_switched_off() {
+      var l = Model.sideLayout(1300, { clock: 96, calendar: false, weeks: 5, events: 2 })
+      compare(l.clock, true)
+      compare(l.calendar, false)
+      compare(l.agenda, -1)
+    }
+
+    function test_a_longer_month_needs_more_room() {
+      var h = Model.sideHead + Model.sideListMin + 96 + Model.sideGap + Model.sideMonthBase + 5 * Model.sideWeek + Model.sideGap
+      compare(Model.sideLayout(h, { clock: 96, weeks: 5 }).calendar, true)
+      compare(Model.sideLayout(h, { clock: 96, weeks: 6 }).calendar, false)
+    }
+
+    function test_nonsense_gets_nothing() {
+      var l = Model.sideLayout(undefined, null)
+      compare(l.clock, false); compare(l.calendar, false); compare(l.agenda, -1)
+      compare(Model.sideCalendarHeight(null, 5), 0)
+    }
+
+    function test_the_way_out_is_offered_beside_the_cog() {
+      verify(Model.dockViews.length > 0)
+      for (var i = 0; i < Model.dockViews.length; i++)
+        verify(Model.cogViews.indexOf(Model.dockViews[i]) !== -1, Model.dockViews[i])
+      // The settings have the whole top row to themselves.
+      compare(Model.dockViews.indexOf("settings"), -1)
+      compare(Model.dockViews.indexOf("idle"), -1)
+    }
+
+    function test_its_settings_have_defaults() {
+      var d = Model.defaultSettings
+      compare(d.sideOpen, false)
+      compare(d.sideWidth, 360)
+      compare(d.sidePush, false)
+      compare(d.sideClock, "modern")
+      compare(d.sideSeconds, true)
+      compare(d.sideCalendar, true)
+      verify(Model.isSetting("sideClock"))
+      verify(Model.isSetting("sideOpen"))
+    }
+  }
+
+  TestCase {
+    name: "Segments"
+
+    function test_digits() {
+      compare(Model.segments("8"), "abcdefg")
+      compare(Model.segments("1"), "bc")
+      compare(Model.segments(7), "abc")
+      compare(Model.segments("0").indexOf("g"), -1)
+      compare(Model.segments(" "), "")
+      compare(Model.segments("x"), "")
+      compare(Model.segments("constructor"), "")
+      compare(Model.segments(undefined), "")
+    }
+
+    function test_one_shape_per_lit_segment() {
+      function shapes(lit) {
+        var p = Model.segmentPath(lit, 20, 36, 4, 0.5, 0)
+        return p === "" ? 0 : p.split("Z").length - 1
+      }
+      compare(shapes("abcdefg"), 7)
+      compare(shapes(Model.segments("1")), 2)
+      compare(shapes(Model.segments("4")), 4)
+      compare(shapes(""), 0)
+      compare(shapes("xyz"), 0)
+    }
+
+    function test_segments_stay_in_the_box() {
+      var nums = Model.segmentPath("abcdefg", 20, 36, 4, 0.5, 0).match(/-?[0-9.]+ -?[0-9.]+/g)
+      verify(nums.length >= 42)
+      for (var i = 0; i < nums.length; i++) {
+        var xy = nums[i].split(" ")
+        verify(Number(xy[0]) >= 0 && Number(xy[0]) <= 20, nums[i])
+        verify(Number(xy[1]) >= 0 && Number(xy[1]) <= 36, nums[i])
+      }
+    }
+
+    function test_a_slant_leans_the_top_to_the_right() {
+      var straight = Model.segmentPath("a", 20, 36, 4, 0.5, 0)
+      var leaning = Model.segmentPath("a", 20, 36, 4, 0.5, 0.1)
+      var x0 = Number(straight.split(" ")[1]), x1 = Number(leaning.split(" ")[1])
+      verify(x1 > x0)
+      // The bottom goes the other way, about the middle.
+      var low0 = Number(Model.segmentPath("d", 20, 36, 4, 0.5, 0).split(" ")[1])
+      var low1 = Number(Model.segmentPath("d", 20, 36, 4, 0.5, 0.1).split(" ")[1])
+      verify(low1 < low0)
+    }
+  }
+
+  TestCase {
+    name: "InnerCorners"
+
+    function test_the_default_keeps_the_card_as_drawn() {
+      compare(Model.innerRadius(11, 50), 11)
+      compare(Model.innerRadius(18, 50), 18)
+    }
+
+    function test_cards_follow_the_dial() {
+      verify(Model.innerRadius(11, 5) < 4)
+      verify(Model.innerRadius(11, 5) > 0)
+      verify(Model.innerRadius(11, 100) > 11)
+      verify(Model.innerRadius(11, 25) < Model.innerRadius(11, 50))
+      // Nothing to go on: the default.
+      compare(Model.innerRadius(11, undefined), 11)
+      compare(Model.innerRadius(11, "round"), 11)
+      compare(Model.innerRadius(undefined, 50), 0)
     }
   }
 }

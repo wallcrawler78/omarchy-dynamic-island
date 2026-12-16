@@ -42,6 +42,35 @@ Item {
     onPicked: function(value) { stage.picked = value; seg.value = value }
   }
 
+  // Never clicked: QtTest leaves a clicked area "hovered" for good.
+  Segmented {
+    id: hovered
+    y: 120
+    island: fake
+    options: stage.sizes
+    value: 0.85
+  }
+
+  // Given a width, the choices share it.
+  Segmented {
+    id: wide
+    y: 150
+    width: 304
+    fill: true
+    island: fake
+    options: [{ label: "A", value: 1 }, { label: "Longer", value: 2 }, { label: "C", value: 3 }]
+    value: 1
+  }
+
+  FlipCard {
+    id: card
+    x: 380
+    y: 20
+    width: 60
+    height: 60
+    text: "07"
+  }
+
   property var chipValues: ["time"]
   property var lastToggle: null
   Chips {
@@ -89,6 +118,45 @@ Item {
       compare(fixed.target.modelData.label, "One")
       fixed.options = stage.sizes
       compare(fixed.target.modelData.label, "Medium")
+    }
+
+    function test_it_says_which_choice_the_pointer_is_on() {
+      compare(hovered.hoverIndex, -1)
+      var cells = hovered.target.parent.children
+      mouseMove(cells[1], 3, 3)
+      compare(hovered.hoverIndex, 1)
+      mouseMove(cells[2], 3, 3)
+      compare(hovered.hoverIndex, 2)
+      mouseMove(stage, 470, 180)
+      tryCompare(hovered, "hoverIndex", -1)
+    }
+
+    function test_choices_share_a_given_width() {
+      compare(wide.width, 304)
+      var cells = wide.target.parent.children
+      compare(cells[0].width, 100)
+      compare(cells[1].width, 100)
+      compare(cells[2].width, 100)
+    }
+
+    function test_a_flip_card_lands_on_the_new_value() {
+      compare(card.settled, "07")
+      verify(!card.flipping)
+      card.text = "08"
+      // The old value is what turns away.
+      compare(card.before, "07")
+      verify(card.flipping)
+      tryCompare(card, "flipping", false, 2000)
+      compare(card.settled, "08")
+      compare(card.land, 0)
+      // Changed again mid-turn: it turns away from the one it was heading for.
+      card.text = "09"
+      card.text = "10"
+      compare(card.before, "09")
+      tryCompare(card, "settled", "10", 2000)
+      // The same value again is no flip.
+      card.text = "10"
+      verify(!card.flipping)
     }
 
     function test_chips_report_what_was_switched() {

@@ -10,8 +10,12 @@ Item {
   property var options: []
   property var value
   property real cellPad: island.s(10)
+  // Share out the width it is given instead of hugging the labels.
+  property bool fill: false
 
   signal picked(var value)
+  // The choice under the pointer (-1: none), for whoever explains them.
+  property int hoverIndex: -1
 
   readonly property int index: {
     for (var i = 0; i < options.length; i++) if (options[i].value === value) return i
@@ -67,7 +71,8 @@ Item {
         id: cell
         required property var modelData
         required property int index
-        width: label.implicitWidth + seg.cellPad * 2
+        width: seg.fill ? Math.floor((seg.width - seg.gap * 2) / Math.max(1, seg.options.length))
+                        : label.implicitWidth + seg.cellPad * 2
         height: seg.height - seg.gap * 2
 
         Text {
@@ -90,6 +95,10 @@ Item {
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: if (cell.index !== seg.index) seg.picked(cell.modelData.value)
+          onContainsMouseChanged: {
+            if (containsMouse) seg.hoverIndex = cell.index
+            else if (seg.hoverIndex === cell.index) seg.hoverIndex = -1
+          }
         }
       }
     }

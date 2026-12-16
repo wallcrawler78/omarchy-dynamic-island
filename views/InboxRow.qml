@@ -49,7 +49,7 @@ Item {
   Rectangle {
     id: card
     anchors.fill: parent
-    radius: island.s(18)
+    radius: island.innerRadius * 18 / 11
     color: Util.alpha(island.fg, cardMouse.containsMouse && !row.muting ? 0.1 : 0.055)
 
     Behavior on color { ColorAnimation { duration: Style.duration(120) } }

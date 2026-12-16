@@ -70,6 +70,8 @@ Its shape is yours to set (see the settings panel below):
   clearly rounded, never a blob.
 * **Shoulders** are the sweeps that carry the top edge down into a notch,
   from none to wide.
+* **Width**: how wide the island rests, from a stub to a long bar. It still
+  grows to fit what it has to say.
 * **Thickness**: *Regular* is the pill; *Thin* and *Hairline* rest as a line
   of light instead. The line thickens into the pill as the pointer comes
   near, so it is as easy to click as ever, takes the color of what is going
@@ -80,18 +82,62 @@ Its shape is yours to set (see the settings panel below):
 * **Color, accent and opacity**: follow the theme or pick your own. A
   see-through body blurs what is behind it on Hyprland.
 
+The cards inside (inbox rows, settings rows, the side panel's widgets) follow
+the same corners dial as the body, so a crisp island is crisp all through.
+
+## The side panel
+
+The island has three sizes, two clicks apart: the **sliver** resting at the
+top, the **modal** it opens into, and the **side panel**, where it pops out
+and docks against the right edge of the screen like macOS's Notification
+Center. Open the island and click the dock button beside the cog (󱂫); the
+arrow in the panel's corner sends it back. It stays docked until you send it
+back, across restarts too.
+
+Top to bottom it holds:
+
+* **Notifications**, as in the inbox: stacks by app, the bell to mute an
+  app, Clear, Do Not Disturb, and the mode switch under the header (hover a
+  mode to read what it does).
+* **The month**: today filled, a dot under days with something on. Click a
+  day to see what it holds, an event to open its link, the month's name to
+  come back to today.
+* **The clock** at the foot, in one of four faces. Click it to move on to the
+  next, or hover it and pick from the dots:
+  * **Modern**: the time set large and light, with a hairline that fills as
+    the minute goes by.
+  * **Analog**: a dial with a ticking second hand.
+  * **Retro**: a bedside LED clock, lit segments glowing over the ghosts of
+    the ones that are off, the colon blinking.
+  * **Flip**: split-flap cards whose leaves fall as the numbers change.
+
+A short screen keeps the notifications and gives up the day's events first,
+then the month, then the clock.
+
+While the panel is out, a new notification lands straight in its list and
+the island's light flashes, instead of a banner dropping over your work;
+time-sensitive ones still show as banners. The pill carries on above it as
+usual, and if the island is parked on the right and opens, the panel moves
+down out of its way.
+
+In the notch style the panel hangs from the screen edge the way the notch
+hangs from the top, and grows out of it; in the island style it is a
+floating card. By default it lies over your windows; *Make room* (Settings →
+Side) moves them aside instead.
+
 ## The settings panel
 
 Open the island and click the cog in its top right corner: whatever was
-showing slides away and the settings slide in. Four pages, each applied as
+showing slides away and the settings slide in. Five pages, each applied as
 you touch it and saved to `shell.json`:
 
 | Page | What is on it |
 |---|---|
-| **Shape** | Notch or island, corners, shoulders, thickness, size, position |
+| **Shape** | Notch or island, corners, shoulders, thickness, width, size, position |
 | **Look** | Body color, accent, opacity, blur, shadow, music glow, liquid motion |
 | **Pill** | What the resting pill shows, its face, 12/24-hour clock, open on hover, keep windows below, hide when idle, which changes it announces |
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
+| **Side** | Dock or undock the side panel, its clock face, seconds, the month, its width, and whether windows make room for it |
 
 The pill shows whichever of these you pick, flipping through them: the
 **time**, the **date**, **alerts** (how many notifications wait, the
@@ -131,8 +177,19 @@ commands, so Omarchy's keybinds and scripts keep working:
 * **Mute an app**: hover a notification in the inbox and use its bell: for
   an hour, for today, always, or only while the current mode is on. A muted
   app still lands in the inbox; it just shows no banner.
-* **Modes** (Work, Personal, Play): say what you are doing, and each mode
-  keeps its own list of apps quiet. The pill can show the mode.
+* **Modes**: say what you are doing and notifications behave to suit. Hover
+  a mode in the settings (or in the side panel) to read what it does:
+  * **Work**, heads down: banners shrink to a flash of the island's light
+    and wait in the inbox, and previews are hidden while your screen is
+    recorded.
+  * **Personal**, off the clock: notifications arrive as you have set them,
+    except from the apps you silence for Personal (work chat, mail).
+  * **Play**, do not interrupt: nothing pops up, flashes or chimes; it all
+    waits in the inbox.
+
+  Time-sensitive notifications show in every mode. Each mode also keeps its
+  own list of apps to hold back (the bell on a notification, *In Work*), and
+  the pill can show the mode you are in.
 * **Flash only**: instead of a banner the island's light flashes and the
   notification waits in the inbox. Time-sensitive (critical) ones still show.
 * **Previews** can be hidden always, or only while the screen is being
@@ -179,6 +236,7 @@ apply as soon as you save the file.
 | `style` | `"notch"` | `"notch"` is attached to the top edge like a MacBook notch; `"island"` floats just below it |
 | `corners` | `50` | How round the corners are, from `0` (crisp) to `100` (a full pill) |
 | `flare` | `60` | How wide the notch's shoulders are, from `0` (none) to `100` |
+| `collapsedWidth` | `126` | How wide the resting island is, from `40` to `400`; it still grows to fit its text |
 | `thickness` | `"regular"` | `"thin"` or `"hairline"`: the resting island is a line of light that thickens as the pointer comes near |
 | `liquid` | `true` | Lean and settle like a liquid when slid along the edge |
 | `background` | `"theme"` | `"theme"` uses the theme background; `"black"` is true black like the hardware island; or a hex color like `"#0f172a"` |
@@ -192,6 +250,12 @@ apply as soon as you save the file.
 | `previews` | `"always"` | `"private"` hides a banner's text while the screen is recorded; `"never"` always hides it |
 | `groupNotifications` | `true` | Stack the inbox by app |
 | `notificationSound` | `false` | Play a chime when a notification arrives |
+| `sideOpen` | `false` | The side panel is docked on the right edge |
+| `sideClock` | `"modern"` | The panel's clock face: `"modern"`, `"analog"`, `"retro"` or `"flip"` |
+| `sideSeconds` | `true` | Show seconds on the panel's clock (the second hand, the blinking colon, the seconds card) |
+| `sideCalendar` | `true` | Show the month in the panel |
+| `sideWidth` | `360` | How wide the panel is, from `300` to `520` |
+| `sidePush` | `false` | `true` moves windows aside for the panel instead of letting it lie over them |
 | `idle` | `"pill"` | `"hidden"` removes the pill when nothing is live |
 | `idleFace` | `"ticker"` | What the resting pill shows: `"ticker"`, `"clock"`, `"lens"` (a camera lens, like the hardware island) or `"none"` |
 | `scale` | `1` | Size multiplier (0.6–2) |
@@ -295,6 +359,7 @@ omarchy-shell dynamic-island toggle        # bind it to a key in hyprland.conf
 omarchy-shell dynamic-island reserveSpace toggle   # on | off | toggle: windows below the island or under it
 omarchy-shell dynamic-island position right        # left | center | right | 0-100: slide it along the top
 omarchy-shell dynamic-island settings      # open the settings panel
+omarchy-shell dynamic-island side toggle   # toggle | open | close: the side panel docked on the right
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
@@ -343,8 +408,8 @@ make && omarchy-shell dynamic-island toast "make" "done" "󰄬" green \
 shell does not always pick up a changed entry file for a keep-loaded panel on
 hot reload, so run `omarchy restart shell` after editing `Island.qml`.
 
-Tests (the model's rules, the drag, and the settings controls) run without
-the shell:
+Tests (the model's rules, the drag, the settings controls and the flip
+card) run without the shell:
 
 ```bash
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -import tests/stubs -input tests/
@@ -354,9 +419,14 @@ Files:
 
 * `Island.qml`: state machine, data sources, window and IPC
 * `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice,
-  position, the outline, colors, the pill's glances, modes and mutes)
+  position, the outline, colors, the pill's glances, modes and mutes, what
+  the side panel has room for, the clock's hands and LED segments)
 * `Notifications.qml`: the notification server, inbox, Do Not Disturb, mutes and modes
 * `SlideHandler.qml`: the drag that slides the island along the top
+* `SideDock.qml`: the side panel's own layer on the right edge of the screen;
+  `views/SidePanel.qml` is what it holds, with `SideCalendar.qml` and the
+  clock faces (`ClockModern`, `ClockAnalog`, `ClockRetro` with
+  `SevenSegment`, `ClockFlip` with `FlipCard`)
 * `views/`: one file per island state, plus shared pieces; `SettingsView.qml`
   and its controls (`Segmented`, `SliderBar`, `Toggle`, `Swatches`, `Chips`,
   `SettingRow`) are the settings panel
