@@ -743,11 +743,15 @@ var defaultSettings = {
   banners: "show",
   idleShow: ["time", "date", "battery", "event", "status"],
   sideOpen: false,
+  sideTucked: false,
+  sideEdge: true,
   sideWidth: 360,
-  sidePush: false,
+  sidePush: true,
   sideClock: "modern",
   sideSeconds: true,
   sideCalendar: true,
+  sideGame: true,
+  snoozeMinutes: 60,
   osd: true,
   volume: true,
   brightness: true,
@@ -1515,7 +1519,8 @@ function weeksIn(year, monthIndex, firstWeekday) {
 // What the panel has room for under the notifications, which always keep
 // at least `sideListMin`. The clock is the last to go, the day's events the
 // first. Sizes are in unscaled pixels.
-//   opts: clock (face height, 0 for none), calendar (wanted), weeks, events
+//   opts: clock (face height, 0 for none), calendar (wanted), weeks, events,
+//         media (something is playing: its strip sits under the mode row)
 //   -> { clock, calendar, agenda (event rows shown; -1: no room for the day) }
 var sideHead = 82          // header and the mode row
 var sideListMin = 150
@@ -1525,21 +1530,123 @@ var sideWeek = 26
 var sideDayHead = 26
 var sideEventRow = 32
 var sideEventsMax = 3
+var sideMedia = 64         // the player's strip, when something is playing
+var sideRemindBase = 36    // the reminders' title line and padding
+var sideRemindRow = 28
+var sideRemindMax = 4
+// What there is room for under the list. The clock comes first, then the
+// soonest reminder, then the month, then the rest of the reminders, and
+// last the day's events: `reminders` is how many of them get a line.
 function sideLayout(height, opts) {
   var o = opts || {}
-  var room = (Number(height) || 0) - sideHead - sideListMin
-  var out = { clock: false, calendar: false, agenda: -1 }
+  var room = (Number(height) || 0) - sideHead - sideListMin - (o.media === true ? sideMedia + sideGap : 0)
+  var out = { clock: false, calendar: false, agenda: -1, reminders: 0 }
   var clock = Number(o.clock) || 0
   if (clock > 0 && room >= clock + sideGap) { out.clock = true; room -= clock + sideGap }
-  if (o.calendar === false) return out
+  var waiting = Math.max(0, Math.min(sideRemindMax, Math.floor(Number(o.reminders) || 0)))
+  if (waiting > 0 && room >= sideRemindBase + sideRemindRow + sideGap) {
+    out.reminders = 1
+    room -= sideRemindBase + sideRemindRow + sideGap
+  }
   var month = sideMonthBase + Math.max(4, Math.min(6, Number(o.weeks) || 6)) * sideWeek
-  if (room < month + sideGap) return out
-  out.calendar = true
-  room -= month + sideGap
-  if (room < sideDayHead + sideEventRow) return out
+  if (o.calendar !== false && room >= month + sideGap) {
+    out.calendar = true
+    room -= month + sideGap
+  }
+  if (out.reminders > 0) {
+    var more = Math.max(0, Math.min(waiting - 1, Math.floor(room / sideRemindRow)))
+    out.reminders += more
+    room -= more * sideRemindRow
+  }
+  if (!out.calendar || room < sideDayHead + sideEventRow) return out
   var want = Math.max(1, Math.min(sideEventsMax, Number(o.events) || 0))
   out.agenda = Math.max(1, Math.min(want, Math.floor((room - sideDayHead) / sideEventRow)))
   return out
+}
+function sideRemindersHeight(rows) {
+  var n = Math.max(0, Math.floor(Number(rows) || 0))
+  return n > 0 ? sideRemindBase + n * sideRemindRow : 0
+}
+
+// ---------------------------------------------------------------- reminders
+// How long is left, in the unit that suits it: seconds inside the last
+// minute, minutes inside the hour, hours and minutes inside the day, days
+// and hours beyond that. Never "432 min". Whole units only, counted down
+// the way a clock does, so each wording lasts its full minute.
+function countdown(ms) {
+  var left = Number(ms)
+  if (!isFinite(left) || left <= 0) return "now"
+  var seconds = Math.ceil(left / 1000)
+  if (seconds < 60) return seconds + " sec"
+  var minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return minutes + " min"
+  var hours = Math.floor(minutes / 60)
+  var rest = minutes % 60
+  if (hours < 24) return hours + " hr" + (rest > 0 ? " " + rest + " min" : "")
+  var days = Math.floor(hours / 24)
+  var odd = hours % 24
+  return days + (days === 1 ? " day" : " days") + (odd > 0 ? " " + odd + " hr" : "")
+}
+// Close enough to say so with color.
+var reminderSoonMs = 5 * 60000
+function reminderSoon(ms) { var left = Number(ms); return isFinite(left) && left <= reminderSoonMs }
+
+// What `omarchy reminder show --json` printed, as a list, soonest first:
+// { id, label, at (ms), span (ms it was set for; 0 when that is not known) }.
+// Anything that does not look like one of Omarchy's reminders is left out.
+var remindersMax = 24
+function reminderList(raw) {
+  var data = null
+  try { data = typeof raw === "string" ? JSON.parse(raw) : raw } catch (e) { return [] }
+  var rows = data && Array.isArray(data.reminders) ? data.reminders : []
+  var out = []
+  for (var i = 0; i < rows.length && out.length < remindersMax; i++) {
+    var row = rows[i]
+    if (!row || typeof row !== "object") continue
+    var at = Number(row.at) * 1000
+    if (!isFinite(at) || at <= 0) continue
+    var id = String(row.unit || "")
+    if (!/^omarchy-reminder-[A-Za-z0-9-]{1,80}$/.test(id)) continue
+    var label = String(row.message === undefined || row.message === null ? "" : row.message)
+      .replace(/\s+/g, " ").trim().slice(0, 160)
+    var minutes = Number(row.minutes)
+    out.push({
+      id: id,
+      label: label !== "" ? label : "Reminder",
+      at: at,
+      span: isFinite(minutes) && minutes > 0 ? minutes * 60000 : 0
+    })
+  }
+  out.sort(function(a, b) { return a.at - b.at || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)) })
+  return out
+}
+// The ones still to come.
+function remindersAhead(list, now) {
+  var out = []
+  var rows = Array.isArray(list) ? list : []
+  for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].at > now) out.push(rows[i])
+  return out
+}
+// How much of its wait is still ahead: 1 when just set, 0 when due.
+function reminderLeft(item, now) {
+  if (!item || !(item.span > 0)) return 0
+  return Math.max(0, Math.min(1, (item.at - now) / item.span))
+}
+// How soon to look at the list again: when the next one falls due, but
+// never a wait longer than a timer can hold.
+function reminderWait(list, now) {
+  var rows = Array.isArray(list) ? list : []
+  if (rows.length === 0) return 0
+  return Math.max(300, Math.min(6 * 3600000, rows[0].at - now + 300))
+}
+// A few to look at, for the demo: one of each kind of countdown.
+function sampleReminders(now) {
+  return [
+    { id: "omarchy-reminder-1m-1", label: "Tea is ready", at: now + 42000, span: 60000 },
+    { id: "omarchy-reminder-15m-2", label: "Pickup Jack", at: now + 12 * 60000, span: 15 * 60000 },
+    { id: "omarchy-reminder-480m-3", label: "Submit the timesheet", at: now + 432 * 60000, span: 480 * 60000 },
+    { id: "omarchy-reminder-4320m-4", label: "Renew the domain", at: now + (2 * 24 + 5) * 3600000, span: 4320 * 60000 }
+  ]
 }
 function sideCalendarHeight(layout, weeks) {
   if (!layout || !layout.calendar) return 0
@@ -1591,4 +1698,321 @@ function segmentPath(lit, w, h, t, gap, slant) {
   var out = []
   for (var i = 0; i < letters.length; i++) if (parts[letters.charAt(i)]) out.push(parts[letters.charAt(i)])
   return out.join(" ")
+}
+
+// ---------------------------------------------------------------------
+// Docked, tucked away, or off. A docked panel is either out (showing, and
+// taking its room from the windows) or tucked at the screen edge, where the
+// pointer brings it back.
+// ---------------------------------------------------------------------
+function sideState(open, tucked) {
+  if (open !== true) return "off"
+  return tucked === true ? "tucked" : "out"
+}
+
+// What an action makes of it:
+//   open / show   out, wherever it was
+//   hide / tuck   an out panel tucks away (the arrow in its corner)
+//   close / off   undocked
+//   toggle        out <-> tucked (a key); from off, out
+//   dock          the button in an opened island: out <-> off; tucked -> out
+function sideNext(open, tucked, action) {
+  var now = sideState(open, tucked)
+  var to = now
+  if (action === "open" || action === "show") to = "out"
+  else if (action === "close" || action === "off") to = "off"
+  else if (action === "hide" || action === "tuck") to = now === "out" ? "tucked" : now
+  else if (action === "toggle") to = now === "out" ? "tucked" : "out"
+  else if (action === "dock") to = now === "out" ? "off" : "out"
+  return { open: to !== "off", tucked: to === "tucked", state: to }
+}
+var sideActions = ["toggle", "open", "show", "hide", "tuck", "close", "off"]
+
+// How long the pointer rests on the screen edge before a tucked panel
+// comes out (a brush past the edge is not a call for it).
+var sideEdgeDwell = 140
+
+// The wiggle as it comes out: `lag` is a sprung copy of how far out it is,
+// so the body trails the slide, swings past where it belongs and settles.
+// In pixels, positive further out, never more than `limit`.
+function sideWiggle(lag, shown, travel, limit) {
+  var d = (Number(lag) - Number(shown)) * Number(travel) * 0.075
+  if (!isFinite(d) || !(limit > 0)) return 0
+  return Math.max(-limit, Math.min(limit, d))
+}
+
+// ---------------------------------------------------------------------
+// Snooze: a notification put aside for a while, then back in the list.
+// ---------------------------------------------------------------------
+function snoozeMinutes(value) {
+  var ok = typeof value === "number" || (typeof value === "string" && value.trim() !== "")
+  var n = ok ? Number(value) : NaN
+  if (!isFinite(n) || n <= 0) return 60
+  return Math.min(24 * 60, n)
+}
+function snoozeUntil(now, minutes) { return (Number(now) || 0) + Math.round(snoozeMinutes(minutes) * 60000) }
+
+// Which of the snoozed are due back. Anything without a time is due.
+function splitSnoozed(list, now) {
+  var due = [], waiting = []
+  var rows = Array.isArray(list) ? list : []
+  for (var i = 0; i < rows.length; i++) {
+    var e = rows[i]
+    if (!e) continue
+    if (Number(e.until) > Number(now)) waiting.push(e)
+    else due.push(e)
+  }
+  return { due: due, waiting: waiting }
+}
+// When the next one is due (0: nothing is snoozed).
+function nextWake(list) {
+  var rows = Array.isArray(list) ? list : []
+  var at = 0
+  for (var i = 0; i < rows.length; i++) {
+    var until = rows[i] ? Number(rows[i].until) : NaN
+    if (isFinite(until) && until > 0 && (at === 0 || until < at)) at = until
+  }
+  return at
+}
+// How long to wait before looking again: soon enough to be on time, never
+// a long sleep (a suspend would stretch it).
+function snoozeTick(list, now) {
+  var at = nextWake(list)
+  if (at === 0) return 20000
+  return Math.max(500, Math.min(20000, at - Number(now)))
+}
+
+// ---------------------------------------------------------------------
+// The minefield: something to do in an empty panel. A grid with mines
+// under some of its tiles; dig a tile to see how many mines touch it, flag
+// the ones you have worked out, clear every tile that hides none.
+// ---------------------------------------------------------------------
+var minesTile = 28
+var minesGap = 3
+var minesHead = 30         // the line above the board
+var minesFoot = 24         // and the one below
+var minesShare = 0.15      // of the tiles hide a mine
+
+// The board that fits a space (unscaled pixels), or null when too little
+// would fit to be worth playing.
+function minesGrid(width, height) {
+  var step = minesTile + minesGap
+  var cols = Math.min(10, Math.floor(((Number(width) || 0) + minesGap) / step))
+  var rows = Math.min(10, Math.floor(((Number(height) || 0) - minesHead - minesFoot + minesGap) / step))
+  if (cols < 6 || rows < 5) return null
+  return { cols: cols, rows: rows, mines: Math.max(1, Math.round(cols * rows * minesShare)) }
+}
+function minesBoardWidth(cols) { return cols * (minesTile + minesGap) - minesGap }
+
+function minesNew(cols, rows, count) {
+  var c = Math.max(1, Math.floor(Number(cols) || 0)), r = Math.max(1, Math.floor(Number(rows) || 0))
+  var n = c * r
+  var open = [], flags = []
+  for (var i = 0; i < n; i++) { open.push(false); flags.push(false) }
+  return {
+    cols: c, rows: r, count: Math.max(0, Math.min(n - 1, Math.floor(Number(count) || 0))),
+    mines: null, open: open, flags: flags, near: null,
+    status: "ready", hit: -1, opened: 0, origin: -1, moves: 0
+  }
+}
+
+function minesNeighbors(cols, rows, index) {
+  var x = index % cols, y = Math.floor(index / cols)
+  var out = []
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue
+      var nx = x + dx, ny = y + dy
+      if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) out.push(ny * cols + nx)
+    }
+  }
+  return out
+}
+
+// Where the mines go, laid after the first dig so that tile and the ones
+// around it are clear (when the board has the room). `rand` gives numbers
+// in [0, 1), as Math.random does.
+function minesLay(cols, rows, count, safe, rand) {
+  var n = cols * rows
+  var keep = {}
+  keep[safe] = true
+  var around = minesNeighbors(cols, rows, safe)
+  if (n - around.length - 1 >= count) for (var a = 0; a < around.length; a++) keep[around[a]] = true
+  var free = []
+  for (var i = 0; i < n; i++) if (!keep[i]) free.push(i)
+  var mines = []
+  for (var m = 0; m < n; m++) mines.push(false)
+  var roll = typeof rand === "function" ? rand : Math.random
+  for (var k = 0; k < count && free.length > 0; k++) {
+    var pick = Math.min(free.length - 1, Math.floor(roll() * free.length))
+    mines[free[pick]] = true
+    free.splice(pick, 1)
+  }
+  return mines
+}
+
+function minesCount(cols, rows, mines) {
+  var near = []
+  for (var i = 0; i < mines.length; i++) {
+    var around = minesNeighbors(cols, rows, i), c = 0
+    for (var a = 0; a < around.length; a++) if (mines[around[a]]) c++
+    near.push(c)
+  }
+  return near
+}
+
+function minesCopy(state) {
+  return {
+    cols: state.cols, rows: state.rows, count: state.count,
+    mines: state.mines, near: state.near,
+    open: state.open.slice(), flags: state.flags.slice(),
+    status: state.status, hit: state.hit, opened: state.opened, origin: state.origin, moves: state.moves
+  }
+}
+
+function minesOver(state) { return state.status === "won" || state.status === "lost" }
+
+// Open a tile and, where no mine touches it, everything around it.
+function minesOpen(next, index) {
+  var queue = [index]
+  while (queue.length > 0) {
+    var i = queue.pop()
+    if (next.open[i] || next.flags[i]) continue
+    next.open[i] = true
+    next.opened += 1
+    if (next.near[i] !== 0) continue
+    var around = minesNeighbors(next.cols, next.rows, i)
+    for (var a = 0; a < around.length; a++) if (!next.open[around[a]] && !next.mines[around[a]]) queue.push(around[a])
+  }
+}
+
+function minesSettle(next) {
+  if (next.status === "playing" && next.opened >= next.cols * next.rows - next.count) {
+    next.status = "won"
+    // The mines are all accounted for.
+    for (var i = 0; i < next.mines.length; i++) next.flags[i] = next.mines[i]
+  }
+  return next
+}
+
+// Dig a tile. The first dig lays the mines; a mine ends the game.
+function minesDig(state, index, rand) {
+  if (!state || minesOver(state)) return state
+  var n = state.cols * state.rows
+  if (!(index >= 0 && index < n) || state.open[index] || state.flags[index]) return state
+  var next = minesCopy(state)
+  if (next.status === "ready") {
+    next.mines = minesLay(next.cols, next.rows, next.count, index, rand)
+    next.near = minesCount(next.cols, next.rows, next.mines)
+    next.status = "playing"
+  }
+  next.origin = index
+  next.moves += 1
+  if (next.mines[index]) {
+    next.status = "lost"
+    next.hit = index
+    return next
+  }
+  minesOpen(next, index)
+  return minesSettle(next)
+}
+
+// Flag (or unflag) a tile that is still closed.
+function minesFlag(state, index) {
+  if (!state || minesOver(state)) return state
+  var n = state.cols * state.rows
+  if (!(index >= 0 && index < n) || state.open[index]) return state
+  var next = minesCopy(state)
+  next.flags[index] = !next.flags[index]
+  next.origin = index
+  return next
+}
+
+// On an open number with that many flags around it: dig the rest around it.
+function minesChord(state, index) {
+  if (!state || state.status !== "playing" || !state.open[index] || !(state.near[index] > 0)) return state
+  var around = minesNeighbors(state.cols, state.rows, index)
+  var flagged = 0
+  for (var a = 0; a < around.length; a++) if (state.flags[around[a]]) flagged++
+  if (flagged !== state.near[index]) return state
+  var next = minesCopy(state)
+  next.origin = index
+  next.moves += 1
+  for (var b = 0; b < around.length; b++) {
+    var i = around[b]
+    if (next.open[i] || next.flags[i]) continue
+    if (next.mines[i]) {
+      next.status = "lost"
+      next.hit = i
+      return next
+    }
+    minesOpen(next, i)
+  }
+  return minesSettle(next)
+}
+
+function minesLeft(state) {
+  if (!state) return 0
+  var flagged = 0
+  for (var i = 0; i < state.flags.length; i++) if (state.flags[i]) flagged++
+  return state.count - flagged
+}
+
+// How far a tile is from where the last move landed, in tiles: what a
+// ripple spreading from that move is timed by.
+function minesDistance(state, index) {
+  if (!state || !(state.origin >= 0)) return 0
+  var dx = (index % state.cols) - (state.origin % state.cols)
+  var dy = Math.floor(index / state.cols) - Math.floor(state.origin / state.cols)
+  return Math.sqrt(dx * dx + dy * dy)
+}
+
+function minesClock(seconds) {
+  var t = Math.max(0, Math.floor(Number(seconds) || 0))
+  var m = Math.floor(t / 60), sec = t % 60
+  return m + ":" + (sec < 10 ? "0" : "") + sec
+}
+
+// ---------------------------------------------------------------------
+// A row turning to dust as it is cleared: where each grain of it starts,
+// when it lets go, and where the air takes it. `cols` by `rows` grains,
+// the row swept from its right-hand end (where the × is) to its left.
+//   -> per grain: start (0..1 of the whole effect), life, vx, vy (in grain
+//      sizes over its life), sway, spark (a few glow as they go)
+// ---------------------------------------------------------------------
+var dustSweep = 0.46       // of the effect is the front crossing the row
+function dustGrains(cols, rows, rand) {
+  var roll = typeof rand === "function" ? rand : Math.random
+  var out = []
+  for (var y = 0; y < rows; y++) {
+    for (var x = 0; x < cols; x++) {
+      var across = cols > 1 ? 1 - x / (cols - 1) : 0
+      var start = across * dustSweep + roll() * 0.1
+      out.push({
+        start: start,
+        // Gone before the effect is over, however late it let go.
+        life: Math.min(0.3 + roll() * 0.22, 0.98 - start),
+        vx: 3 + roll() * 11,
+        vy: -(1 + roll() * 7),
+        sway: roll() * 6.283,
+        speck: roll() < 0.5,
+        spark: roll() < 0.07
+      })
+    }
+  }
+  return out
+}
+// Where a grain is at `t` (0..1 of the effect): null before it lets go and
+// after it is gone; else how far along its life it is, and its offset in
+// grain sizes. `into` is filled and handed back when given (the effect
+// asks for every grain on every frame).
+function dustAt(grain, t, into) {
+  var age = (t - grain.start) / grain.life
+  if (!(age > 0) || age >= 1) return null
+  var ease = 1 - (1 - age) * (1 - age)
+  var out = into || {}
+  out.age = age
+  out.dx = grain.vx * ease * (grain.spark ? 1.5 : 1)
+  out.dy = grain.vy * ease + Math.sin(grain.sway + age * 5) * 0.9 * age
+  return out
 }

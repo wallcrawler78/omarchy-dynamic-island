@@ -7,7 +7,12 @@ import "../IslandModel.js" as Model
 //
 // Several notifications from one app are stacked into a single row (see
 // "groupNotifications"); click the stack to spread it out. On a row: click
-// to jump to its app, the bell to mute that app for a while, × to clear it.
+// to jump to its app, the bell to mute that app for a while, the moon to
+// snooze it, × to clear it.
+//
+// A cleared row turns to dust where it stood (Dust.qml), a snoozed one
+// slides away, and the rows under it close up. With nothing waiting and
+// room to spare (the side panel) there is a minefield to play.
 Item {
   id: view
 
@@ -27,8 +32,137 @@ Item {
   property double now: Date.now()
   // The notification whose row is asking how long to mute its app.
   property int muteKey: -1
+  readonly property bool motion: Style.duration(100) > 0
+  readonly property int snoozedCount: island.snoozed ? island.snoozed.length : 0
+  readonly property bool gameOn: fieldLoader.item !== null && fieldLoader.item.playable
 
   onVisibleChanged: if (!visible) muteKey = -1
+
+  // ------------------------------------------------------------ leaving
+  // Rows on their way out: their dust (or slide) is showing in their place.
+  property var gone: ({})
+  property bool clearing: false
+  function tagOf(info) { return info.kind === "stack" ? "a:" + info.app : "k:" + info.entry.key }
+  function setGone(tag, on) {
+    var next = {}
+    for (var k in gone) if (k !== tag) next[k] = true
+    if (on) next[tag] = true
+    gone = next
+  }
+
+  // The rows under one that went start where they were and slide up.
+  property int settleFrom: -1
+  property real settleShift: 0
+  NumberAnimation {
+    id: settle
+    target: view
+    property: "settleShift"
+    to: 0
+    duration: Style.duration(240)
+    easing.type: Easing.Bezier
+    easing.bezierCurve: Style.easeOut
+    onFinished: view.settleFrom = -1
+  }
+
+  function take(how, info) {
+    if (how === "snooze") {
+      if (info.kind === "stack") island.notificationSnoozeApp(info.app)
+      else island.notificationSnooze(info.entry.key)
+    } else {
+      if (info.kind === "stack") island.notificationDismissApp(info.app)
+      else island.notificationDismiss(info.entry.key)
+    }
+  }
+
+  // Take a row out of the list and close the list up over where it was.
+  function closeUp(how, info, index, height) {
+    var y = list.contentY
+    settle.stop()
+    settleFrom = index
+    settleShift = motion ? height + rowGap : 0
+    take(how, info)
+    setGone(tagOf(info), false)
+    list.contentY = Math.max(0, Math.min(y, Math.max(0, list.contentHeight - list.height)))
+    settle.restart()
+  }
+
+  Component { id: dust; Dust {} }
+
+  // Turn `item` to dust where it stands. `began` runs when the dust has
+  // taken its place, `then` once the place is free. False when it cannot
+  // (animations are off, nothing to draw), and neither is called.
+  function dustOff(item, wait, began, then) {
+    if (!motion || !item || item.width < 1 || item.height < 1) return false
+    var w = Math.ceil(item.width), h = Math.ceil(item.height)
+    return item.grabToImage(function(result) {
+      var fx = null
+      try {
+        var at = item.mapToItem(view, 0, 0)
+        if (result) fx = dust.createObject(view, {
+          island: view.island, shot: String(result.url), wait: wait,
+          sx: Math.round(at.x), sy: Math.round(at.y), sw: w, sh: h
+        })
+      } catch (e) { fx = null }
+      if (!fx) { began(); then(); return }
+      // The picture is usually there at once, and the dust already up.
+      if (fx.up) began()
+      else fx.began.connect(began)
+      fx.released.connect(then)
+      fx.finished.connect(function() { fx.destroy() })
+    }, Qt.size(w, h))
+  }
+
+  function clearRow(slot) {
+    var info = slot.modelData, index = slot.index, height = slot.height
+    var tag = tagOf(info)
+    if (clearing || gone[tag] === true || slot.leaving) return
+    slot.leaving = true
+    var done = false
+    function then() {
+      if (done) return
+      done = true
+      view.closeUp("clear", info, index, height)
+    }
+    if (!dustOff(slot, 0, function() { view.setGone(tag, true) }, then)) then()
+  }
+
+  function snoozeRow(slot) {
+    if (clearing || slot.leaving) return
+    slot.leaving = true
+    if (!motion) closeUp("snooze", slot.modelData, slot.index, slot.height)
+    else slot.slideAway()
+  }
+
+  // Clear: every row in sight goes to dust, one after another, and then
+  // the lot is cleared.
+  function clearEverything() {
+    if (clearing) return
+    var slots = []
+    var kids = list.contentItem.children
+    for (var i = 0; i < kids.length && slots.length < 14; i++) {
+      var k = kids[i]
+      if (!k || k.modelData === undefined || k.heading || !k.visible) continue
+      if (k.y + k.height < list.contentY || k.y > list.contentY + list.height) continue
+      slots.push(k)
+    }
+    slots.sort(function(a, b) { return a.y - b.y })
+    var left = 0, over = false
+    function finish() {
+      if (over) return
+      over = true
+      view.clearing = false
+      view.gone = ({})
+      island.notificationClearAll()
+    }
+    clearing = true
+    slots.forEach(function(slot, n) {
+      var tag = view.tagOf(slot.modelData)
+      var began = function() { view.setGone(tag, true) }
+      var then = function() { left -= 1; if (left <= 0) finish() }
+      if (view.dustOff(slot, n * 55, began, then)) left += 1
+    })
+    if (left === 0) finish()
+  }
 
   Timer {
     interval: 30000
@@ -83,6 +217,50 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       spacing: island.s(6)
 
+      // Snoozed ones waiting to come back: click to have them back now.
+      Rectangle {
+        visible: view.snoozedCount > 0
+        anchors.verticalCenter: parent.verticalCenter
+        height: island.s(24)
+        width: napRow.implicitWidth + island.s(16)
+        radius: height / 2
+        color: Util.alpha(island.fg, napMouse.pressed ? 0.2 : (napMouse.containsMouse ? 0.13 : 0))
+
+        Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+
+        Row {
+          id: napRow
+          anchors.centerIn: parent
+          spacing: island.s(4)
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "󰒲"
+            textFormat: Text.PlainText
+            font.family: island.fontFamily
+            font.pixelSize: island.f(11)
+            color: island.fgDim
+          }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: napMouse.containsMouse ? "Wake " + view.snoozedCount : String(view.snoozedCount)
+            textFormat: Text.PlainText
+            renderType: Text.NativeRendering
+            font.family: island.textFamily
+            font.pixelSize: island.f(11)
+            color: island.fgDim
+          }
+        }
+
+        MouseArea {
+          id: napMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: island.wakeSnoozed()
+        }
+      }
+
       // Clear everything.
       Rectangle {
         visible: view.count > 0
@@ -113,7 +291,7 @@ Item {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: island.notificationClearAll()
+          onClicked: view.clearEverything()
         }
       }
 
@@ -135,8 +313,23 @@ Item {
   }
 
   // ----------------------------------------------------------------- empty
-  Column {
+  Loader {
+    id: fieldLoader
+    active: view.roomy && island.sideGame
     visible: view.count === 0
+    x: list.x
+    y: list.y
+    width: list.width
+    height: list.height
+
+    sourceComponent: Minefield {
+      island: view.island
+      caption: island.doNotDisturb ? "Nothing waiting. Banners are silenced." : "No notifications"
+    }
+  }
+
+  Column {
+    visible: view.count === 0 && !view.gameOn
     anchors.horizontalCenter: parent.horizontalCenter
     y: view.roomy ? Math.round(list.y + (list.height - height) / 2) : header.y + header.height + island.s(12) + view.headRoom
     spacing: island.s(10)
@@ -178,9 +371,33 @@ Item {
     delegate: Item {
       id: slot
       required property var modelData
+      required property int index
       readonly property bool heading: modelData.kind === "group"
       width: ListView.view.width
       height: island.s(Model.inboxRowHeightOf(modelData))
+
+      // On its way out: nothing more to press.
+      property bool leaving: false
+      // Snoozed: it slides off to the side and thins out.
+      property real away: 0
+      function slideAway() { leave.restart() }
+      NumberAnimation {
+        id: leave
+        target: slot
+        property: "away"
+        from: 0; to: 1
+        duration: Style.duration(210)
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Style.easeOut
+        onFinished: view.closeUp("snooze", slot.modelData, slot.index, slot.height)
+      }
+
+      enabled: !leaving && !view.clearing
+      opacity: !heading && view.gone[view.tagOf(modelData)] === true ? 0 : 1 - away
+      transform: Translate {
+        x: slot.away * island.s(46)
+        y: view.settleFrom >= 0 && slot.index >= view.settleFrom ? view.settleShift : 0
+      }
 
       // An opened stack's heading: the app, how many, fold it back, clear it.
       Item {
@@ -255,6 +472,8 @@ Item {
         muting: !slot.heading && slot.modelData.entry.key === view.muteKey
         onMuteRequested: view.muteKey = slot.modelData.entry.key
         onMuteCancelled: view.muteKey = -1
+        onClearRequested: view.clearRow(slot)
+        onSnoozeRequested: view.snoozeRow(slot)
       }
     }
   }

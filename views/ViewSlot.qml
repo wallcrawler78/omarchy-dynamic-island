@@ -22,7 +22,10 @@ Item {
   // so text and edges inside don't land between pixels.
   readonly property real dpr: parent && parent.dpr > 0 ? parent.dpr : 1
   x: parent ? Math.round(((parent.width - width) / 2 + offset) * dpr) / dpr : 0
-  y: parent ? Math.round((parent.height - height) / 2 * dpr) / dpr : 0
+  // A view that hangs keeps to the top of a shape still taller than it,
+  // rather than riding down to its middle and back.
+  property bool hang: false
+  y: parent ? Math.round((hang && parent.height > height ? 0 : (parent.height - height) / 2) * dpr) / dpr : 0
   opacity: active ? 1 : 0
   scale: active || sliding ? 1 : 0.86
   visible: opacity > 0.01

@@ -490,4 +490,56 @@ Item {
       compare(how(plain, { mode: "sleep" }), "banner")
     }
   }
+
+  TestCase {
+    name: "Snooze"
+
+    function test_an_hour_unless_told_otherwise() {
+      compare(Model.snoozeMinutes(60), 60)
+      compare(Model.snoozeMinutes("15"), 15)
+      compare(Model.snoozeMinutes(0.05), 0.05)
+      compare(Model.snoozeMinutes(undefined), 60)
+      compare(Model.snoozeMinutes(""), 60)
+      compare(Model.snoozeMinutes("soon"), 60)
+      compare(Model.snoozeMinutes(0), 60)
+      compare(Model.snoozeMinutes(-5), 60)
+      // Never longer than a day.
+      compare(Model.snoozeMinutes(99999), 1440)
+      compare(Model.defaultSettings.snoozeMinutes, 60)
+    }
+
+    function test_when_it_is_due_back() {
+      compare(Model.snoozeUntil(1000, 60), 1000 + 3600000)
+      compare(Model.snoozeUntil(1000, 0.05), 4000)
+      compare(Model.snoozeUntil(1000, undefined), 1000 + 3600000)
+    }
+
+    function test_the_due_ones_come_back_and_the_rest_wait() {
+      var list = [{ id: "a", until: 500 }, { id: "b", until: 2000 }, { id: "c", until: 1000 }]
+      var parts = Model.splitSnoozed(list, 1000)
+      compare(parts.due.map(function(e) { return e.id }), ["a", "c"])
+      compare(parts.waiting.map(function(e) { return e.id }), ["b"])
+      // Nothing to go on: it is due, not lost.
+      compare(Model.splitSnoozed([{ id: "x" }], 1000).due.length, 1)
+      compare(Model.splitSnoozed(null, 1000), { due: [], waiting: [] })
+      compare(Model.splitSnoozed([null], 1000), { due: [], waiting: [] })
+    }
+
+    function test_the_next_one_due() {
+      compare(Model.nextWake([{ until: 5000 }, { until: 2000 }, { until: 9000 }]), 2000)
+      compare(Model.nextWake([]), 0)
+      compare(Model.nextWake(null), 0)
+      compare(Model.nextWake([{}, { until: 700 }]), 700)
+    }
+
+    function test_how_soon_to_look_again() {
+      // Right on time for one that is close...
+      compare(Model.snoozeTick([{ until: 5000 }], 1000), 4000)
+      // ...never a long sleep for one that is far off...
+      compare(Model.snoozeTick([{ until: 3600000 }], 1000), 20000)
+      // ...and not in a spin for one that is overdue.
+      compare(Model.snoozeTick([{ until: 500 }], 1000), 500)
+      compare(Model.snoozeTick([], 1000), 20000)
+    }
+  }
 }

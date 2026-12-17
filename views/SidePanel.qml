@@ -4,8 +4,9 @@ import qs.Commons
 import "../IslandModel.js" as Model
 
 // What the side panel holds, top to bottom: the notifications (with the
-// mode switch under their header), the month, and the clock at the foot.
-// The month and its day's events give way first when the panel is short.
+// mode switch under their header, and what is playing under that), the
+// reminders still to come, the month, and the clock at the foot. The day's
+// events give way first when the panel is short, then the month.
 Item {
   id: panel
 
@@ -21,7 +22,9 @@ Item {
     clock: faceInfo.h,
     calendar: island.sideCalendar,
     weeks: month.weeks,
-    events: month.dayEvents.length
+    events: month.dayEvents.length,
+    media: island.hasMedia,
+    reminders: island.reminders.length
   })
 
   // A light, modern cut for the big numerals when the system has one.
@@ -54,11 +57,11 @@ Item {
     height: widgets.y - panel.gap + panel.pad
     island: panel.island
     cogRoom: island.s(13 + 26 + 4 + 26 + 6)
-    headRoom: modes.height + island.s(8)
+    headRoom: modes.height + island.s(8) + (media.visible ? media.height + island.s(8) : 0)
     roomy: true
   }
 
-  // Back into the island, and the settings.
+  // Away to the edge, and the settings.
   IconButton {
     id: close
     x: parent.width - width - island.s(13)
@@ -70,7 +73,8 @@ Item {
     color: island.fg
     fontFamily: island.fontFamily
     opacity: hovered ? 1 : 0.5
-    onClicked: island.closeSide()
+    // Away to the screen edge; the pointer on that edge brings it back.
+    onClicked: island.tuckSide()
 
     Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
   }
@@ -104,6 +108,16 @@ Item {
     onPicked: function(value) { island.setMode(value) }
   }
 
+  // What is playing, with its buttons.
+  SideMedia {
+    id: media
+    visible: island.hasMedia
+    x: panel.pad
+    y: modes.y + modes.height + island.s(8)
+    width: parent.width - panel.pad * 2
+    island: panel.island
+  }
+
   // ---------------------------------------------------------------- widgets
   Column {
     id: widgets
@@ -111,6 +125,21 @@ Item {
     y: parent.height - height - panel.pad
     width: parent.width - panel.pad * 2
     spacing: panel.gap
+
+    SideReminders {
+      id: reminders
+      // Open by its own height, so it grows in and draws back.
+      visible: height > 1
+      width: parent.width
+      height: island.s(Model.sideRemindersHeight(panel.layout.reminders))
+      island: panel.island
+      list: panel.island.reminders
+      rows: panel.layout.reminders
+
+      Behavior on height {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+      }
+    }
 
     SideCalendar {
       id: month

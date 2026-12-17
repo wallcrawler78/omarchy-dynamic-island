@@ -42,6 +42,8 @@ Item {
   // Notification while its sender still holds it (for actions and updates).
   property var banners: []
   property var inbox: []
+  // Put aside for a while: each entry, with `until` for when it is due back.
+  property var snoozed: []
   readonly property var current: banners.length > 0 ? banners[0] : null
   readonly property int pending: Math.max(0, banners.length - 1)
   property bool doNotDisturb: false
@@ -79,6 +81,8 @@ Item {
   }
 
   function receive(n) {
+    // Setting, firing and clearing a reminder each say so with one.
+    if (island && island.refreshReminders) island.refreshReminders()
     n.tracked = true
     var entry = snapshot(n)
     // The sender withdrew it (read elsewhere, app closed it): drop it
@@ -92,9 +96,10 @@ Item {
 
     // A replaces_id update arrives as the same object: replace, don't stack.
     banners = banners.filter(function(e) { return e.ref !== n })
-    var before = inbox.length
+    var before = inbox.length + snoozed.length
     inbox = inbox.filter(function(e) { return e.ref !== n })
-    if (inbox.length !== before) saveInbox()
+    snoozed = snoozed.filter(function(e) { return e.ref !== n })
+    if (inbox.length + snoozed.length !== before) saveInbox()
 
     // Do Not Disturb, the quiet lists, the mode and the banner style decide
     // what becomes of it; whatever shows no banner waits in the inbox so
@@ -103,7 +108,7 @@ Item {
       dnd: doNotDisturb, bypassesDnd: bypassesDnd(entry),
       muted: muted, modeMuted: modeMuted, mode: mode,
       banners: island ? island.setting("banners", "show") : "show",
-      panel: island ? island.sideOpen === true : false,
+      panel: island ? island.sideOut === true : false,
       now: Date.now()
     })
     lastDelivery = how
@@ -183,6 +188,7 @@ Item {
   function find(key) {
     for (var i = 0; i < banners.length; i++) if (banners[i].key === key) return banners[i]
     for (var j = 0; j < inbox.length; j++) if (inbox[j].key === key) return inbox[j]
+    for (var k = 0; k < snoozed.length; k++) if (snoozed[k].key === key) return snoozed[k]
     return null
   }
 
@@ -192,9 +198,10 @@ Item {
     var entry = find(key)
     if (!entry) return null
     banners = banners.filter(function(e) { return e.key !== key })
-    var before = inbox.length
+    var before = inbox.length + snoozed.length
     inbox = inbox.filter(function(e) { return e.key !== key })
-    if (inbox.length !== before) saveInbox()
+    snoozed = snoozed.filter(function(e) { return e.key !== key })
+    if (inbox.length + snoozed.length !== before) saveInbox()
     var ref = entry.ref
     entry.ref = null
     if (ref && close) {
@@ -291,6 +298,76 @@ Item {
     saveInbox()
   }
 
+  // --------------------------------------------------------------- snooze
+  // Out of sight for a while, then back at the top of the list. The sender
+  // is not told anything: its buttons still work when it comes back.
+  function snooze(key, minutes) {
+    var entry = find(key)
+    if (!entry || snoozed.indexOf(entry) !== -1) return false
+    banners = banners.filter(function(e) { return e.key !== key })
+    inbox = inbox.filter(function(e) { return e.key !== key })
+    entry.until = Model.snoozeUntil(Date.now(), minutes)
+    snoozed = snoozed.concat([entry]).slice(-inboxLimit)
+    saveInbox()
+    retimeSnooze()
+    return true
+  }
+
+  function snoozeApp(app, minutes) {
+    var keys = banners.concat(inbox)
+      .filter(function(e) { return Model.appKey(e) === app })
+      .map(function(e) { return e.key })
+    for (var i = 0; i < keys.length; i++) snooze(keys[i], minutes)
+    return keys.length
+  }
+
+  // Bring back the ones that are due (`all`: every one of them, now). They
+  // arrive the quiet way, with a flash of the island's light, unless Do Not
+  // Disturb or the mode is holding things back.
+  function wakeSnoozed(all) {
+    var now = Date.now()
+    var parts = all === true ? { due: snoozed, waiting: [] } : Model.splitSnoozed(snoozed, now)
+    if (parts.due.length === 0) { retimeSnooze(); return 0 }
+    snoozed = parts.waiting
+    var loud = false, urgent = false
+    for (var i = 0; i < parts.due.length; i++) {
+      var e = parts.due[i]
+      e.until = 0
+      e.woke = true
+      e.time = now + i
+      var how = Model.delivery(e, {
+        dnd: doNotDisturb, bypassesDnd: bypassesDnd(e), muted: muted, modeMuted: modeMuted, mode: mode,
+        banners: "flash", panel: false, now: now
+      })
+      if (how !== "hold") loud = true
+      if (e.critical) urgent = true
+    }
+    inbox = parts.due.concat(inbox)
+      .sort(function(a, b) { return b.time - a.time })
+      .slice(0, inboxLimit)
+    saveInbox()
+    retimeSnooze()
+    if (loud && all !== true) {
+      if (island) island.flash(urgent)
+      chime()
+    }
+    return parts.due.length
+  }
+
+  function retimeSnooze() {
+    snoozeTimer.interval = Model.snoozeTick(snoozed, Date.now())
+    if (snoozed.length > 0) snoozeTimer.restart()
+  }
+
+  // Looked at often rather than slept on, so it also holds across a suspend.
+  Timer {
+    id: snoozeTimer
+    interval: 20000
+    repeat: true
+    running: service.snoozed.length > 0
+    onTriggered: service.wakeSnoozed(false)
+  }
+
   // The newest thing on screen, else the newest in the inbox (keybinds).
   function newestKey() {
     if (current) return current.key
@@ -313,12 +390,15 @@ Item {
   // open by focusing their app.
   function saveInbox() {
     if (tearingDown) return
-    var rows = inbox.map(function(e) {
+    // The snoozed ride along in the same file, marked with when they are due.
+    var rows = inbox.concat(snoozed).map(function(e) {
       var image = e.image && e.image.indexOf("/tmp/") === -1 && e.image.indexOf("image://") !== 0 ? e.image : ""
-      return {
+      var row = {
         app: e.app, appIcon: e.appIcon, desktopEntry: e.desktopEntry, summary: e.summary,
         body: e.body, image: image, glyph: e.glyph, execArgv: e.execArgv, critical: e.critical, time: e.time
       }
+      if (e.until > 0) row.until = e.until
+      return row
     })
     inboxFile.setText(JSON.stringify(rows) + "\n")
   }
@@ -327,18 +407,29 @@ Item {
     var rows = []
     try { rows = JSON.parse(raw || "[]") } catch (e) { rows = [] }
     if (!Array.isArray(rows)) return
-    var restored = []
-    for (var i = 0; i < rows.length && i < inboxLimit; i++) {
+    var restored = [], asleep = []
+    var now = Date.now()
+    for (var i = 0; i < rows.length && i < inboxLimit * 2; i++) {
       var r = rows[i] || {}
       serial += 1
-      restored.push({
+      var entry = {
         key: serial, ref: null, app: r.app || "", appIcon: r.appIcon || "", desktopEntry: r.desktopEntry || "",
         summary: r.summary || "", body: r.body || "", image: r.image || "", glyph: r.glyph || "",
         execArgv: r.execArgv || "", critical: r.critical === true, low: false, timeout: 0,
-        actions: [], time: r.time || Date.now()
-      })
+        actions: [], time: r.time || now
+      }
+      // Still snoozed: back to waiting. Due while the shell was away: it
+      // is simply in the list.
+      if (Number(r.until) > now) {
+        entry.until = Number(r.until)
+        asleep.push(entry)
+      } else {
+        restored.push(entry)
+      }
     }
-    inbox = restored.concat(inbox)
+    inbox = restored.concat(inbox).slice(0, inboxLimit)
+    snoozed = asleep.concat(snoozed).slice(-inboxLimit)
+    retimeSnooze()
   }
 
   property bool inboxRestored: false
@@ -589,6 +680,22 @@ Item {
         .map(function(e) { return e.key })
       for (var i = 0; i < keys.length; i++) service.dismiss(keys[i])
       return keys.length > 0 ? "ok" : "none"
+    }
+    // Put the ones whose title has this in it aside, for an hour unless
+    // told otherwise; `wake` brings every snoozed one back now.
+    function snooze(summary: string, minutes: string): string {
+      var needle = String(summary || "")
+      if (!needle) return "none"
+      var keys = service.banners.concat(service.inbox)
+        .filter(function(e) { return String(e.summary || "").indexOf(needle) !== -1 })
+        .map(function(e) { return e.key })
+      var span = minutes !== "" ? minutes : (service.island ? service.island.setting("snoozeMinutes", 60) : 60)
+      for (var i = 0; i < keys.length; i++) service.snooze(keys[i], span)
+      return keys.length > 0 ? "ok" : "none"
+    }
+    function wake(): string { return String(service.wakeSnoozed(true)) }
+    function snoozed(): string {
+      return JSON.stringify(service.snoozed.map(function(e) { return { app: e.app, summary: e.summary, until: e.until } }))
     }
     function ping(): string { return "ok" }
   }

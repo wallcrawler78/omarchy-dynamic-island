@@ -198,6 +198,20 @@ Item {
     && Math.abs(stage.h - s(viewSize.h)) < s(12)
   function showing(name) { return view === name && shapeSettled && !slim }
 
+  // A view already up can stay up while the shape only has to come in
+  // around it (a row cleared from the inbox): nothing of it is cut off, and
+  // a blink there would hide the row turning to dust.
+  readonly property bool shapeRoomy: stage.w > s(viewSize.w) - s(18) && stage.h > s(viewSize.h) - s(12)
+  property string heldView: ""
+  onShapeSettledChanged: if (shapeSettled) heldView = view
+  onViewChanged: {
+    heldView = ""
+    Qt.callLater(function() { if (root.shapeSettled) root.heldView = root.view })
+  }
+  readonly property bool shapeHeld: shapeSettled
+    || (view === "inbox-expanded" && heldView === view && shapeRoomy)
+  function holding(name) { return view === name && !slim && shapeHeld }
+
   // ------------------------------------------------------------------
   // Shape settings: how round the corners are, how thick the resting
   // island is, and whether it moves like a liquid.
@@ -326,7 +340,7 @@ Item {
   Timer {
     interval: 500
     repeat: true
-    running: root.hasMedia && root.view === "media-expanded"
+    running: root.hasMedia && (root.view === "media-expanded" || root.sideOut)
     triggeredOnStart: true
     onTriggered: {
       if (root.demoMedia) {
@@ -796,6 +810,14 @@ Item {
     active: root.notificationsReady
   }
 
+  // Omarchy's reminders, asked for only while the side panel is out.
+  Reminders {
+    id: reminderSource
+    active: root.sideOut
+  }
+  readonly property var reminders: reminderSource.list
+  function refreshReminders() { reminderSource.refresh() }
+
   readonly property var notification: notifications.current
   readonly property int notificationsPending: notifications.pending
   readonly property var inbox: notifications.inbox
@@ -840,6 +862,17 @@ Item {
     notifications.dismiss(key)
     if (inboxOpen && inbox.length === 0) collapse()
   }
+  // Put aside for a while ("snoozeMinutes"), then back in the list.
+  readonly property var snoozed: notifications.snoozed
+  function notificationSnooze(key) {
+    notifications.snooze(key, setting("snoozeMinutes", 60))
+    if (inboxOpen && inbox.length === 0) collapse()
+  }
+  function notificationSnoozeApp(app) {
+    notifications.snoozeApp(app, setting("snoozeMinutes", 60))
+    if (inboxOpen && inbox.length === 0) collapse()
+  }
+  function wakeSnoozed() { notifications.wakeSnoozed(true) }
 
   function notificationAction(key, id) { notifications.invokeAction(key, id) }
 
@@ -1236,22 +1269,31 @@ Item {
   }
   // ---- side panel: the island popped out and docked on the right edge.
   // It stays where it is put (the choice is saved), so it is a setting.
+  // Docked, it is either out (showing, with the windows making room for it)
+  // or tucked away at the screen edge, where the pointer brings it back.
   readonly property bool sideOpen: setting("sideOpen", false) === true
+  readonly property bool sideTucked: setting("sideTucked", false) === true
+  readonly property string sideState: Model.sideState(sideOpen, sideTucked)
+  readonly property bool sideOut: sideState === "out"
+  readonly property bool sideEdge: setting("sideEdge", true) !== false
   readonly property int sideWidth: Model.sideWidth(setting("sideWidth", undefined))
-  readonly property bool sidePush: setting("sidePush", false) === true
+  readonly property bool sidePush: setting("sidePush", true) !== false
   readonly property string sideClock: Model.clockFace(setting("sideClock", "modern"))
   readonly property bool sideSeconds: setting("sideSeconds", true) !== false
   readonly property bool sideCalendar: setting("sideCalendar", true) !== false
+  readonly property bool sideGame: setting("sideGame", true) !== false
 
-  function openSide() {
-    collapse()
-    if (!sideOpen) changeSetting("sideOpen", true)
+  // open | hide | close | toggle | dock (see Model.sideNext).
+  function sideDo(action) {
+    var next = Model.sideNext(sideOpen, sideTucked, action)
+    if (next.state === "out" && !sideOut) collapse()
+    if (next.open !== sideOpen) changeSetting("sideOpen", next.open)
+    if (next.tucked !== sideTucked) changeSetting("sideTucked", next.tucked)
   }
-  function closeSide() { if (sideOpen) changeSetting("sideOpen", false) }
-  function toggleSide() {
-    if (sideOpen) closeSide()
-    else openSide()
-  }
+  function openSide() { sideDo("open") }
+  function tuckSide() { sideDo("hide") }
+  function closeSide() { sideDo("close") }
+  function toggleSide() { sideDo("toggle") }
 
   // Which activity an opened island is about (the bubble's, when the
   // bubble was clicked).
@@ -1433,7 +1475,10 @@ Item {
     // current wallpaper stands in for album art.
     var art = demoCoverReady ? demoCoverPath : Quickshell.env("HOME") + "/.local/state/omarchy/current/background"
     var media = { playing: true, title: "Midnight City", artist: "M83", art: "file://" + art, length: 243 }
-    if (kind === "off") {
+    if (kind === "reminders") {
+      reminderSource.showSample(true)
+    } else if (kind === "off") {
+      reminderSource.showSample(false)
       demo = null; hud = null; collapse(); recordingProbe.running = true; cameraProbe.running = true
       clocks.cancelTimer(); clocks.resetStopwatch(); activitySource.end("demo", ""); calendarSource.refresh()
     } else if (kind === "media") {
@@ -1552,14 +1597,14 @@ Item {
     function toggle(): string { root.toggleExpanded(); return "ok" }
     // The settings panel (also behind the cog of an opened island).
     function settings(): string { root.openSettings(); return "ok" }
-    // The side panel: toggle | open | close.
+    // The side panel: open it, hide it at the screen edge, or close
+    // (undock) it; toggle goes between out and hidden. Says where it is
+    // left: out | tucked | off.
     function side(action: string): string {
       var a = String(action || "toggle")
-      if (["toggle", "open", "close"].indexOf(a) === -1) return "usage: side toggle|open|close"
-      if (a === "open") root.openSide()
-      else if (a === "close") root.closeSide()
-      else root.toggleSide()
-      return root.sideOpen ? "open" : "closed"
+      if (Model.sideActions.indexOf(a) === -1) return "usage: side toggle|open|hide|close"
+      root.sideDo(a)
+      return root.sideState
     }
     // Change one setting, as the panel does: `value` is read as JSON when
     // it is JSON (true, 85, "island") and as plain text otherwise.
@@ -1615,8 +1660,11 @@ Item {
         secondary: root.secondary,
         expanded: root.userExpanded,
         settings: root.settingsOpen,
-        side: { open: root.sideOpen, width: root.sideWidth, push: root.sidePush, clock: root.sideClock,
-                seconds: root.sideSeconds, calendar: root.sideCalendar, top: Math.round(sideDock.islandReach) },
+        side: { state: root.sideState, open: root.sideOpen, tucked: root.sideTucked, edge: root.sideEdge,
+                width: root.sideWidth, push: root.sidePush, clock: root.sideClock,
+                seconds: root.sideSeconds, calendar: root.sideCalendar, game: root.sideGame,
+                reminders: reminderSource.count,
+                top: Math.round(sideDock.islandReach), shown: Math.round(sideDock.shown * 100) / 100 },
         style: root.notch ? "notch" : "island",
         opacity: Math.round(root.bodyAlpha * 100),
         corners: root.roundness,
@@ -1654,6 +1702,7 @@ Item {
           omarchyDisabled: root.omarchyNotificationsOff,
           showing: root.notification ? root.notification.summary : null,
           pending: root.notificationsPending,
+          snoozed: notifications.snoozed.length,
           inbox: root.inbox.length,
           dnd: notifications.doNotDisturb,
           dndMode: notifications.dndMode,
@@ -2130,7 +2179,9 @@ Item {
           }
 
           ViewSlot {
-            active: root.showing("inbox-expanded")
+            active: root.holding("inbox-expanded")
+            // Its header stays where it is while the shape shortens under it.
+            hang: true
             width: root.s(root.slotSize("inbox-expanded").w); height: root.s(root.slotSize("inbox-expanded").h)
             InboxView { anchors.fill: parent; island: root; cogRoom: root.s(13 + 26 + 4 + 26 + 6) }
           }
@@ -2203,7 +2254,7 @@ Item {
             // Waits for the island to finish opening, but stays put while
             // the panel and the view behind it trade places.
             readonly property bool shown: root.userExpanded && Model.cogViews.indexOf(root.view) !== -1
-              && (root.shapeSettled || root.settingsOpen || root.settingsLeaving)
+              && (root.shapeHeld || root.settingsOpen || root.settingsLeaving)
             x: root.snap(island.width - width - root.s(13))
             y: root.snap(root.s(11))
             implicitWidth: root.s(26)
@@ -2226,19 +2277,19 @@ Item {
           // docked on the right edge of the screen (and back again).
           IconButton {
             readonly property bool shown: root.userExpanded && !root.settingsOpen && !root.settingsLeaving
-              && Model.dockViews.indexOf(root.view) !== -1 && root.shapeSettled
+              && Model.dockViews.indexOf(root.view) !== -1 && root.shapeHeld
             x: root.snap(cog.x - width - root.s(4))
             y: cog.y
             implicitWidth: root.s(26)
             glyph: "󱂫"
             glyphSize: root.f(14)
-            color: root.sideOpen ? root.accentColor : root.fg
+            color: root.sideOut ? root.accentColor : root.fg
             fontFamily: root.fontFamily
-            held: root.sideOpen
-            opacity: shown ? (hovered || root.sideOpen ? 1 : 0.5) : 0
+            held: root.sideOut
+            opacity: shown ? (hovered || root.sideOut ? 1 : 0.5) : 0
             visible: opacity > 0.01
             enabled: shown
-            onClicked: root.toggleSide()
+            onClicked: root.sideDo("dock")
 
             Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
           }

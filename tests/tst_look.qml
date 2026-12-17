@@ -670,8 +670,12 @@ Item {
     function test_its_settings_have_defaults() {
       var d = Model.defaultSettings
       compare(d.sideOpen, false)
+      compare(d.sideTucked, false)
+      compare(d.sideEdge, true)
       compare(d.sideWidth, 360)
-      compare(d.sidePush, false)
+      // Out, it takes its room like a window.
+      compare(d.sidePush, true)
+      compare(d.sideGame, true)
       compare(d.sideClock, "modern")
       compare(d.sideSeconds, true)
       compare(d.sideCalendar, true)
@@ -745,6 +749,498 @@ Item {
       compare(Model.innerRadius(11, undefined), 11)
       compare(Model.innerRadius(11, "round"), 11)
       compare(Model.innerRadius(undefined, 50), 0)
+    }
+  }
+
+  TestCase {
+    name: "SideStates"
+
+    function to(open, tucked, action) { return Model.sideNext(open, tucked, action).state }
+
+    function test_three_states() {
+      compare(Model.sideState(false, false), "off")
+      compare(Model.sideState(true, false), "out")
+      compare(Model.sideState(true, true), "tucked")
+      // Not docked is off, whatever else is left over.
+      compare(Model.sideState(false, true), "off")
+      compare(Model.sideState(undefined, undefined), "off")
+      compare(Model.sideState("yes", false), "off")
+    }
+
+    function test_the_arrow_tucks_it_away() {
+      compare(to(true, false, "hide"), "tucked")
+      compare(to(true, false, "tuck"), "tucked")
+      // Nothing to hide when it is not out.
+      compare(to(true, true, "hide"), "tucked")
+      compare(to(false, false, "hide"), "off")
+    }
+
+    function test_the_edge_brings_it_back() {
+      compare(to(true, true, "show"), "out")
+      compare(to(true, true, "open"), "out")
+      compare(to(false, false, "open"), "out")
+      compare(to(true, false, "open"), "out")
+    }
+
+    function test_a_key_goes_between_out_and_tucked() {
+      compare(to(true, false, "toggle"), "tucked")
+      compare(to(true, true, "toggle"), "out")
+      compare(to(false, false, "toggle"), "out")
+    }
+
+    function test_the_button_in_the_island_docks_and_undocks() {
+      compare(to(false, false, "dock"), "out")
+      compare(to(true, false, "dock"), "off")
+      // Tucked away, it is brought out rather than undocked unseen.
+      compare(to(true, true, "dock"), "out")
+    }
+
+    function test_close_undocks_from_anywhere() {
+      compare(to(true, false, "close"), "off")
+      compare(to(true, true, "close"), "off")
+      compare(to(false, false, "close"), "off")
+      // Off is not left tucked for the next time.
+      compare(Model.sideNext(true, true, "close").tucked, false)
+      compare(Model.sideNext(true, true, "close").open, false)
+    }
+
+    function test_nonsense_changes_nothing() {
+      compare(to(true, false, "sideways"), "out")
+      compare(to(true, true, undefined), "tucked")
+      compare(to(false, false, ""), "off")
+    }
+
+    function test_every_command_is_an_action() {
+      for (var i = 0; i < Model.sideActions.length; i++) {
+        var next = Model.sideNext(true, false, Model.sideActions[i])
+        verify(["off", "out", "tucked"].indexOf(next.state) !== -1, Model.sideActions[i])
+      }
+      verify(Model.sideActions.indexOf("hide") !== -1)
+      verify(Model.sideActions.indexOf("toggle") !== -1)
+    }
+
+    function test_the_wiggle_trails_then_swings_past() {
+      // Still catching up: behind where it belongs.
+      verify(Model.sideWiggle(0.5, 1, 368, 18) < 0)
+      // Swung past: further out.
+      verify(Model.sideWiggle(1.3, 1, 368, 18) > 0)
+      compare(Model.sideWiggle(1, 1, 368, 18), 0)
+      // Never more than the limit either way.
+      compare(Model.sideWiggle(0, 1, 368, 18), -18)
+      compare(Model.sideWiggle(3, 1, 368, 18), 18)
+      compare(Model.sideWiggle(undefined, 1, 368, 18), 0)
+      compare(Model.sideWiggle(1.2, 1, 368, 0), 0)
+    }
+
+    function test_something_playing_takes_room_from_the_month() {
+      var h = Model.sideHead + Model.sideListMin + 96 + Model.sideGap + Model.sideMonthBase + 5 * Model.sideWeek + Model.sideGap
+      compare(Model.sideLayout(h, { clock: 96, weeks: 5 }).calendar, true)
+      compare(Model.sideLayout(h, { clock: 96, weeks: 5, media: true }).calendar, false)
+      compare(Model.sideLayout(h + Model.sideMedia + Model.sideGap, { clock: 96, weeks: 5, media: true }).calendar, true)
+    }
+  }
+
+  TestCase {
+    name: "Minefield"
+
+    // The same field every time.
+    property int seed: 7
+    function roll() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646 }
+    function init() { seed = 7 }
+
+    function count(list) { var n = 0; for (var i = 0; i < list.length; i++) if (list[i]) n++; return n }
+
+    function test_a_board_that_fits() {
+      compare(Model.minesGrid(332, 600), { cols: 10, rows: 10, mines: 15 })
+      // Narrower and shorter: fewer tiles, the same share of mines.
+      var small = Model.minesGrid(250, 260)
+      compare(small.cols, 8)
+      compare(small.rows, 6)
+      compare(small.mines, 7)
+      // Too little room to be worth playing.
+      compare(Model.minesGrid(332, 190), null)
+      compare(Model.minesGrid(150, 600), null)
+      compare(Model.minesGrid(undefined, undefined), null)
+      compare(Model.minesBoardWidth(10), 10 * Model.minesTile + 9 * Model.minesGap)
+    }
+
+    function test_a_new_field_is_all_closed() {
+      var g = Model.minesNew(10, 10, 15)
+      compare(g.status, "ready")
+      compare(g.mines, null)
+      compare(count(g.open), 0)
+      compare(count(g.flags), 0)
+      compare(Model.minesLeft(g), 15)
+      // There is always a tile to win with.
+      compare(Model.minesNew(3, 3, 99).count, 8)
+    }
+
+    function test_neighbours() {
+      compare(Model.minesNeighbors(3, 3, 4).length, 8)
+      compare(Model.minesNeighbors(3, 3, 0), [1, 3, 4])
+      compare(Model.minesNeighbors(3, 3, 5), [1, 2, 4, 7, 8])
+      compare(Model.minesNeighbors(1, 1, 0), [])
+    }
+
+    function test_the_first_dig_is_safe_and_opens_ground() {
+      var g = Model.minesDig(Model.minesNew(10, 10, 15), 44, roll)
+      compare(g.status, "playing")
+      compare(count(g.mines), 15)
+      compare(g.mines[44], false)
+      // Nothing touches the first tile either, so it opens more than itself.
+      compare(g.near[44], 0)
+      var around = Model.minesNeighbors(10, 10, 44)
+      for (var i = 0; i < around.length; i++) {
+        compare(g.mines[around[i]], false)
+        compare(g.open[around[i]], true)
+      }
+      verify(g.opened > 9)
+      compare(g.opened, count(g.open))
+      // No mine was opened by the spread.
+      for (var k = 0; k < 100; k++) verify(!(g.open[k] && g.mines[k]))
+    }
+
+    function test_a_crowded_board_still_spares_the_first_tile() {
+      var g = Model.minesDig(Model.minesNew(3, 3, 8), 4, roll)
+      compare(g.mines[4], false)
+      compare(count(g.mines), 8)
+      // The only clear tile is open: that is the game.
+      compare(g.status, "won")
+    }
+
+    function test_numbers_count_the_mines_around() {
+      var near = Model.minesCount(3, 3, [true, false, false, false, false, false, false, false, true])
+      compare(near[4], 2)
+      compare(near[1], 1)
+      compare(near[2], 0)
+      compare(near[5], 1)
+    }
+
+    function test_a_mine_ends_it() {
+      var g = Model.minesDig(Model.minesNew(10, 10, 15), 44, roll)
+      var mine = g.mines.indexOf(true)
+      var lost = Model.minesDig(g, mine, roll)
+      compare(lost.status, "lost")
+      compare(lost.hit, mine)
+      // And nothing more can be done to it.
+      compare(Model.minesDig(lost, 0, roll), lost)
+      compare(Model.minesFlag(lost, 0), lost)
+      // The game before it is untouched.
+      compare(g.status, "playing")
+    }
+
+    function test_clearing_every_safe_tile_wins() {
+      var g = Model.minesDig(Model.minesNew(10, 10, 15), 44, roll)
+      for (var i = 0; i < 100; i++) if (!g.mines[i]) g = Model.minesDig(g, i, roll)
+      compare(g.status, "won")
+      compare(g.opened, 85)
+      // The mines are all flagged for you.
+      compare(Model.minesLeft(g), 0)
+      for (var k = 0; k < 100; k++) compare(g.flags[k], g.mines[k])
+    }
+
+    function test_flags() {
+      var g = Model.minesDig(Model.minesNew(10, 10, 15), 44, roll)
+      var mine = g.mines.indexOf(true)
+      var flagged = Model.minesFlag(g, mine)
+      compare(flagged.flags[mine], true)
+      compare(Model.minesLeft(flagged), 14)
+      // A flagged tile cannot be dug by accident.
+      compare(Model.minesDig(flagged, mine, roll), flagged)
+      // Again takes it off.
+      compare(Model.minesFlag(flagged, mine).flags[mine], false)
+      // An open tile takes no flag.
+      compare(Model.minesFlag(g, 44), g)
+      // Flags can go down before the first dig.
+      compare(Model.minesFlag(Model.minesNew(5, 5, 4), 3).flags[3], true)
+    }
+
+    function test_a_number_with_its_flags_digs_the_rest() {
+      // One mine in the corner of a 3 by 3; the middle tile says 1.
+      var g = Model.minesNew(3, 3, 1)
+      g.mines = [true, false, false, false, false, false, false, false, false]
+      g.near = Model.minesCount(3, 3, g.mines)
+      g.status = "playing"
+      g = Model.minesDig(g, 4, roll)
+      compare(g.opened, 1)
+      // Without the flag it does nothing.
+      compare(Model.minesChord(g, 4), g)
+      var won = Model.minesChord(Model.minesFlag(g, 0), 4)
+      compare(won.status, "won")
+      compare(won.opened, 8)
+      // A wrong flag makes it dig the mine.
+      var lost = Model.minesChord(Model.minesFlag(g, 1), 4)
+      compare(lost.status, "lost")
+      compare(lost.hit, 0)
+    }
+
+    function test_ripples_spread_from_the_last_move() {
+      var g = Model.minesDig(Model.minesNew(10, 10, 15), 44, roll)
+      compare(g.origin, 44)
+      compare(Model.minesDistance(g, 44), 0)
+      compare(Model.minesDistance(g, 47), 3)
+      compare(Model.minesDistance(g, 74), 3)
+      fuzzyCompare(Model.minesDistance(g, 55), Math.sqrt(2), 0.0001)
+      compare(Model.minesDistance(Model.minesNew(10, 10, 15), 5), 0)
+    }
+
+    function test_the_clock_reads_in_minutes() {
+      compare(Model.minesClock(0), "0:00")
+      compare(Model.minesClock(42), "0:42")
+      compare(Model.minesClock(125), "2:05")
+      compare(Model.minesClock(-3), "0:00")
+      compare(Model.minesClock("x"), "0:00")
+    }
+  }
+
+  TestCase {
+    name: "Dust"
+
+    property int seed: 11
+    function roll() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646 }
+    function init() { seed = 11 }
+
+    function test_one_grain_per_cell() {
+      compare(Model.dustGrains(84, 15, roll).length, 84 * 15)
+      compare(Model.dustGrains(1, 1, roll).length, 1)
+    }
+
+    function test_the_front_runs_from_the_right_end_to_the_left() {
+      var grains = Model.dustGrains(40, 1, roll)
+      // The grain by the × lets go first, the far end last.
+      verify(grains[39].start < 0.11)
+      verify(grains[0].start >= Model.dustSweep)
+      verify(grains[0].start > grains[20].start)
+      verify(grains[20].start > grains[39].start - 0.11)
+    }
+
+    function test_every_grain_is_gone_by_the_end() {
+      var grains = Model.dustGrains(30, 6, roll)
+      for (var i = 0; i < grains.length; i++) {
+        verify(grains[i].start + grains[i].life < 1, "grain " + i)
+        verify(grains[i].life > 0.2)
+        // Up and away to the right.
+        verify(grains[i].vx > 0)
+        verify(grains[i].vy < 0)
+      }
+    }
+
+    function test_a_grain_in_flight() {
+      var grain = { start: 0.1, life: 0.4, vx: 5, vy: -3, sway: 0, spark: false }
+      compare(Model.dustAt(grain, 0.05), null)
+      compare(Model.dustAt(grain, 0.1), null)
+      compare(Model.dustAt(grain, 0.5), null)
+      compare(Model.dustAt(grain, 0.9), null)
+      var mid = Model.dustAt(grain, 0.3)
+      fuzzyCompare(mid.age, 0.5, 0.0001)
+      fuzzyCompare(mid.dx, 3.75, 0.0001)
+      verify(mid.dy < 0)
+      // It slows as it goes: most of the way in the first half of its life.
+      var late = Model.dustAt(grain, 0.49)
+      verify(late.dx > mid.dx)
+      verify(late.dx - mid.dx < mid.dx)
+      // A spark carries further.
+      var spark = Model.dustAt({ start: 0.1, life: 0.4, vx: 5, vy: -3, sway: 0, spark: true }, 0.3)
+      verify(spark.dx > mid.dx)
+    }
+
+    function test_the_same_holder_can_be_filled_again() {
+      var grain = { start: 0, life: 0.5, vx: 4, vy: -2, sway: 1, spark: false }
+      var into = { age: 0, dx: 0, dy: 0 }
+      compare(Model.dustAt(grain, 0.25, into), into)
+      fuzzyCompare(into.age, 0.5, 0.0001)
+      compare(Model.dustAt(grain, 0.9, into), null)
+    }
+  }
+
+  TestCase {
+    name: "Reminders"
+
+    readonly property real sec: 1000
+    readonly property real min: 60000
+    readonly property real hour: 3600000
+    readonly property real day: 86400000
+
+    function test_the_unit_suits_the_wait() {
+      compare(Model.countdown(42 * sec), "42 sec")
+      compare(Model.countdown(12 * min), "12 min")
+      // The one that started it: never "432 min".
+      compare(Model.countdown(432 * min), "7 hr 12 min")
+      compare(Model.countdown(2 * day + 5 * hour), "2 days 5 hr")
+    }
+
+    function test_whole_units_say_nothing_more() {
+      compare(Model.countdown(hour), "1 hr")
+      compare(Model.countdown(3 * hour), "3 hr")
+      compare(Model.countdown(day), "1 day")
+      compare(Model.countdown(7 * day), "7 days")
+      // Days are counted in days and hours; the minutes no longer matter.
+      compare(Model.countdown(day + 30 * min), "1 day")
+      compare(Model.countdown(day + 90 * min), "1 day 1 hr")
+    }
+
+    function test_each_wording_lasts_its_whole_unit() {
+      // Counted down like a clock: "2 min" for the whole of the second minute.
+      compare(Model.countdown(2 * min + 59 * sec), "2 min")
+      compare(Model.countdown(2 * min), "2 min")
+      compare(Model.countdown(2 * min - 1), "2 min")
+      compare(Model.countdown(2 * min - sec), "1 min")
+      compare(Model.countdown(60 * sec), "1 min")
+      // Inside the last minute the seconds take over.
+      compare(Model.countdown(59 * sec), "59 sec")
+      compare(Model.countdown(1), "1 sec")
+      compare(Model.countdown(59 * min + 59 * sec), "59 min")
+      compare(Model.countdown(23 * hour + 59 * min + 59 * sec), "23 hr 59 min")
+    }
+
+    function test_due_or_nonsense_is_now() {
+      compare(Model.countdown(0), "now")
+      compare(Model.countdown(-5000), "now")
+      compare(Model.countdown(undefined), "now")
+      compare(Model.countdown("soon"), "now")
+    }
+
+    function test_close_ones_are_marked() {
+      verify(Model.reminderSoon(4 * min))
+      verify(Model.reminderSoon(5 * min))
+      verify(!Model.reminderSoon(5 * min + 1))
+      verify(!Model.reminderSoon(undefined))
+    }
+
+    function printed(rows) { return JSON.stringify({ count: rows.length, reminders: rows }) }
+
+    function test_what_omarchy_prints_becomes_a_list_soonest_first() {
+      var list = Model.reminderList(printed([
+        { unit: "omarchy-reminder-432m-1797400000", minutes: 432, message: "", label: "432 minute reminder", at: 1797425920 },
+        { unit: "omarchy-reminder-15m-1797400001", minutes: 15, message: "Pickup Jack", label: "Pickup Jack", at: 1797400901 }
+      ]))
+      compare(list.length, 2)
+      compare(list[0].label, "Pickup Jack")
+      compare(list[0].at, 1797400901000)
+      compare(list[0].span, 15 * min)
+      // One with no words of its own is not named after its minutes.
+      compare(list[1].label, "Reminder")
+      compare(list[1].span, 432 * min)
+    }
+
+    function test_odd_rows_are_left_out() {
+      var list = Model.reminderList(printed([
+        { unit: "../../etc/passwd", minutes: 1, message: "not a reminder", at: 1797400901 },
+        { unit: "omarchy-reminder-5m-1; rm -rf", minutes: 5, message: "nor this", at: 1797400901 },
+        { unit: "omarchy-reminder-5m-2", minutes: 5, message: "no time", at: "later" },
+        null, 7, "text",
+        { unit: "omarchy-reminder-5m-3", minutes: "x", message: "  kept,\n tidied  ", at: 1797400901 }
+      ]))
+      compare(list.length, 1)
+      compare(list[0].label, "kept, tidied")
+      // How long it was set for is not known: no ring to draw.
+      compare(list[0].span, 0)
+      compare(Model.reminderLeft(list[0], 0), 0)
+    }
+
+    function test_markup_stays_text_and_long_words_are_cut() {
+      var long = ""
+      for (var i = 0; i < 40; i++) long += "0123456789"
+      var list = Model.reminderList(printed([
+        { unit: "omarchy-reminder-1m-1", minutes: 1, message: "<img src=x onerror=y>", at: 1797400901 },
+        { unit: "omarchy-reminder-1m-2", minutes: 1, message: long, at: 1797400902 }
+      ]))
+      // Kept as written: the card shows it as plain text.
+      compare(list[0].label, "<img src=x onerror=y>")
+      compare(list[1].label.length, 160)
+    }
+
+    function test_no_more_than_the_list_can_hold() {
+      var rows = []
+      for (var i = 0; i < 80; i++) rows.push({ unit: "omarchy-reminder-1m-" + i, minutes: 1, message: "n" + i, at: 1797400901 + i })
+      compare(Model.reminderList(printed(rows)).length, Model.remindersMax)
+    }
+
+    function test_nothing_printed_is_an_empty_list() {
+      compare(Model.reminderList(""), [])
+      compare(Model.reminderList("omarchy-reminder: command not found"), [])
+      compare(Model.reminderList("{}"), [])
+      compare(Model.reminderList('{"reminders":5}'), [])
+      compare(Model.reminderList(undefined), [])
+    }
+
+    function test_the_due_ones_leave() {
+      var list = [{ id: "a", at: 1000 }, { id: "b", at: 2000 }, { id: "c", at: 3000 }]
+      compare(Model.remindersAhead(list, 2000).map(function(r) { return r.id }), ["c"])
+      compare(Model.remindersAhead(list, 0).length, 3)
+      compare(Model.remindersAhead(null, 0), [])
+      compare(Model.remindersAhead([null, { id: "d", at: 5 }], 1).length, 1)
+    }
+
+    function test_the_ring_empties_as_it_comes_due() {
+      var item = { at: 10 * min, span: 10 * min }
+      compare(Model.reminderLeft(item, 0), 1)
+      compare(Model.reminderLeft(item, 5 * min), 0.5)
+      compare(Model.reminderLeft(item, 10 * min), 0)
+      compare(Model.reminderLeft(item, 20 * min), 0)
+      // Set before the clock was put back: full, not more than full.
+      compare(Model.reminderLeft(item, -5 * min), 1)
+      compare(Model.reminderLeft(null, 0), 0)
+    }
+
+    function test_when_to_look_again() {
+      compare(Model.reminderWait([], 0), 0)
+      compare(Model.reminderWait(null, 0), 0)
+      // Just after the next one is due...
+      compare(Model.reminderWait([{ at: 5000 }, { at: 9000 }], 1000), 4300)
+      // ...at once for one already past...
+      compare(Model.reminderWait([{ at: 500 }], 1000), 300)
+      // ...and never a wait a timer cannot hold.
+      compare(Model.reminderWait([{ at: 40 * day }], 0), 6 * hour)
+    }
+
+    function test_the_sample_has_one_of_each() {
+      var now = 1797400000000
+      var words = Model.sampleReminders(now).map(function(r) { return Model.countdown(r.at - now) })
+      compare(words, ["42 sec", "12 min", "7 hr 12 min", "2 days 5 hr"])
+    }
+
+    function test_they_take_their_room_above_the_month() {
+      var tall = Model.sideLayout(1300, { clock: 96, weeks: 5, events: 2, reminders: 3 })
+      compare(tall.reminders, 3)
+      compare(tall.calendar, true)
+      compare(tall.agenda, 2)
+      // None waiting, no card: everything else is as it was.
+      compare(Model.sideLayout(1300, { clock: 96, weeks: 5, events: 2 }).reminders, 0)
+      compare(Model.sideLayout(1300, { clock: 96, weeks: 5, events: 2, reminders: 0 }).reminders, 0)
+      // More than fit get a "+N more", not more lines.
+      compare(Model.sideLayout(2000, { clock: 96, weeks: 5, reminders: 30 }).reminders, Model.sideRemindMax)
+      compare(Model.sideRemindersHeight(3), Model.sideRemindBase + 3 * Model.sideRemindRow)
+      compare(Model.sideRemindersHeight(0), 0)
+      compare(Model.sideRemindersHeight(undefined), 0)
+    }
+
+    function test_a_short_panel_keeps_the_soonest_and_the_month() {
+      var month = Model.sideMonthBase + 5 * Model.sideWeek + Model.sideGap
+      var one = Model.sideRemindBase + Model.sideRemindRow + Model.sideGap
+      var base = Model.sideHead + Model.sideListMin + 96 + Model.sideGap
+      // Room for the month and one line: the other two wait behind "+2 more".
+      var tight = Model.sideLayout(base + one + month, { clock: 96, weeks: 5, events: 2, reminders: 3 })
+      compare(tight.reminders, 1)
+      compare(tight.calendar, true)
+      compare(tight.agenda, -1)
+      // A line more of room goes to the next reminder before the day's events.
+      var looser = Model.sideLayout(base + one + month + Model.sideRemindRow, { clock: 96, weeks: 5, events: 2, reminders: 3 })
+      compare(looser.reminders, 2)
+      compare(looser.agenda, -1)
+      // Too short for both: the reminders stay, the month gives way.
+      var short_ = Model.sideLayout(base + one + month - 1, { clock: 96, weeks: 5, events: 2, reminders: 3 })
+      compare(short_.calendar, false)
+      verify(short_.reminders >= 1)
+      // No room for even one line: none.
+      compare(Model.sideLayout(base + one - 1, { clock: 96, weeks: 5, reminders: 3 }).reminders, 0)
+    }
+
+    function test_they_show_with_the_month_turned_off() {
+      var l = Model.sideLayout(1300, { clock: 96, calendar: false, weeks: 5, reminders: 2 })
+      compare(l.calendar, false)
+      compare(l.reminders, 2)
+      compare(l.agenda, -1)
     }
   }
 }

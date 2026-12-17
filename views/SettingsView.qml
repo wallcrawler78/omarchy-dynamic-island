@@ -661,12 +661,28 @@ Item {
         SettingRow {
           island: view.island
           label: "Side panel"
-          Caption { text: view.island.sideOpen ? "docked on the right edge" : "the island, popped out and docked" }
+          Caption {
+            text: view.island.sideState === "out" ? "docked on the right edge"
+              : (view.island.sideState === "tucked" ? "tucked away at the edge" : "the island, popped out and docked")
+          }
           Toggle {
             anchors.verticalCenter: parent.verticalCenter
             island: view.island
             checked: view.island.sideOpen
-            onToggled: function(value) { view.island.changeSetting("sideOpen", value) }
+            onToggled: function(value) { view.island.sideDo(value ? "open" : "close") }
+          }
+        }
+
+        // Tucked away (the arrow in its corner), what brings it back.
+        SettingRow {
+          island: view.island
+          label: "Edge"
+          Caption { text: view.island.sideEdge ? "touch it to bring a hidden panel back" : "click the sliver to bring it back" }
+          Toggle {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            checked: view.island.sideEdge
+            onToggled: function(value) { view.island.changeSetting("sideEdge", value) }
           }
         }
 
@@ -717,13 +733,26 @@ Item {
         SettingRow {
           island: view.island
           label: "Windows"
-          Caption { text: view.island.sidePush ? "move aside for it" : "it lies over them" }
+          Caption { text: view.island.sidePush ? "stop at it" : "it lies over them" }
           Segmented {
             anchors.verticalCenter: parent.verticalCenter
             island: view.island
-            options: [{ label: "Under", value: false }, { label: "Make room", value: true }]
+            options: [{ label: "Make room", value: true }, { label: "Under", value: false }]
             value: view.island.sidePush
             onPicked: function(value) { view.island.changeSetting("sidePush", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "When empty"
+          Caption { text: view.island.sideGame ? "a minefield to play" : "" }
+          Segmented {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            options: [{ label: "Minefield", value: true }, { label: "Nothing", value: false }]
+            value: view.island.sideGame
+            onPicked: function(value) { view.island.changeSetting("sideGame", value) }
           }
         }
       }

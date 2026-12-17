@@ -4,10 +4,14 @@ import "../IslandModel.js" as Model
 
 // One notification in the opened inbox, or a stack of them from one app.
 //
-// A notification: click to jump to its app, the bell to mute that app, × to
-// clear it. A stack (several from one app, shown as its newest with a count
-// and a second card peeking out underneath): click to spread it out, × to
-// clear all of them.
+// A notification: click to jump to its app, the bell to mute that app, the
+// moon to snooze it (out of the list for a while, then back), × to clear
+// it. A stack (several from one app, shown as its newest with a count and a
+// second card peeking out underneath): click to spread it out; the moon and
+// × take all of them.
+//
+// The row only asks: the list it is in clears and snoozes, so it can let
+// the row leave in style first.
 Item {
   id: row
 
@@ -25,6 +29,8 @@ Item {
 
   signal muteRequested()
   signal muteCancelled()
+  signal clearRequested()
+  signal snoozeRequested()
 
   HoverHandler { id: hover }
 
@@ -101,17 +107,31 @@ Item {
         color: island.fg
         fontFamily: island.fontFamily
         held: true
-        onClicked: {
-          if (!row.entry) return
-          if (row.stack) island.notificationDismissApp(row.info.app)
-          else island.notificationDismiss(row.entry.key)
-        }
+        onClicked: if (row.entry) row.clearRequested()
+      }
+
+      // Snooze: away for a while, then back in the list. With the pointer.
+      IconButton {
+        id: snooze
+        anchors.right: close.left
+        anchors.rightMargin: island.s(4)
+        anchors.verticalCenter: parent.verticalCenter
+        implicitWidth: island.s(24)
+        glyph: "󰒲"
+        glyphSize: island.f(12)
+        color: island.fg
+        fontFamily: island.fontFamily
+        opacity: row.hovered ? 0.85 : 0
+        visible: opacity > 0.01
+        onClicked: if (row.entry) row.snoozeRequested()
+
+        Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
       }
 
       // Mute this app: appears with the pointer.
       IconButton {
         id: bell
-        anchors.right: close.left
+        anchors.right: snooze.left
         anchors.rightMargin: island.s(4)
         anchors.verticalCenter: parent.verticalCenter
         implicitWidth: island.s(24)
@@ -140,7 +160,8 @@ Item {
 
           Text {
             width: Math.min(implicitWidth, parent.width - (count.visible ? count.width + parent.spacing : 0))
-            text: row.info ? row.info.app + "  ·  " + Model.ago(row.entry.time, row.now) : ""
+            text: row.info ? row.info.app + "  ·  " + Model.ago(row.entry.time, row.now)
+              + (row.entry.woke === true ? "  ·  was snoozed" : "") : ""
             textFormat: Text.PlainText
             renderType: Text.NativeRendering
             elide: Text.ElideRight

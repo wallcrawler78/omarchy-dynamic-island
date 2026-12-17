@@ -90,15 +90,29 @@ the same corners dial as the body, so a crisp island is crisp all through.
 The island has three sizes, two clicks apart: the **sliver** resting at the
 top, the **modal** it opens into, and the **side panel**, where it pops out
 and docks against the right edge of the screen like macOS's Notification
-Center. Open the island and click the dock button beside the cog (󱂫); the
-arrow in the panel's corner sends it back. It stays docked until you send it
-back, across restarts too.
+Center. Open the island and click the dock button beside the cog (󱂫). It
+stays docked until you undock it (the same button, or Settings → Side),
+across restarts too.
+
+Docked, the panel takes its room like a window: the others stop at it
+instead of running underneath. The arrow in its corner tucks it away, and
+the windows take the room back. All that is left is a sliver of light on
+the screen edge; rest the pointer on that edge (or click the sliver) and the
+panel comes back out, with a wiggle as it arrives. The sliver takes the
+accent color while notifications wait.
 
 Top to bottom it holds:
 
 * **Notifications**, as in the inbox: stacks by app, the bell to mute an
-  app, Clear, Do Not Disturb, and the mode switch under the header (hover a
-  mode to read what it does).
+  app, snooze, Clear, Do Not Disturb, and the mode switch under the header
+  (hover a mode to read what it does).
+* **What is playing**, while something is: the cover, the track, previous,
+  play or pause, next, and a hairline for how far through it is.
+* **Reminders**, while any are pending (`omarchy reminder 30 "Check the
+  oven"`): soonest first, each with how long is left in the unit that suits
+  it (`42 sec`, `12 min`, `7 hr 12 min`, `2 days 5 hr`) and a ring that
+  empties as it comes due. The last five minutes take the accent color.
+  Point at one to read when it is due instead.
 * **The month**: today filled, a dot under days with something on. Click a
   day to see what it holds, an event to open its link, the month's name to
   come back to today.
@@ -112,7 +126,14 @@ Top to bottom it holds:
   * **Flip**: split-flap cards whose leaves fall as the numbers change.
 
 A short screen keeps the notifications and gives up the day's events first,
-then the month, then the clock.
+then all but the soonest reminder, then the month, then that last reminder,
+then the clock.
+
+With nothing waiting, the empty list has a **minefield** to play: dim until
+the pointer comes to it. Click a tile to dig (the first dig is always safe),
+right click to flag a mine, click a number that has all its flags to dig the
+rest around it. Clear every tile that hides nothing. Settings → Side turns
+it off.
 
 While the panel is out, a new notification lands straight in its list and
 the island's light flashes, instead of a banner dropping over your work;
@@ -122,8 +143,8 @@ down out of its way.
 
 In the notch style the panel hangs from the screen edge the way the notch
 hangs from the top, and grows out of it; in the island style it is a
-floating card. By default it lies over your windows; *Make room* (Settings →
-Side) moves them aside instead.
+floating card. Tiled windows make room for it; *Under* (Settings → Side)
+lets it lie over them instead. Floating windows go where you put them.
 
 ## The settings panel
 
@@ -137,7 +158,7 @@ you touch it and saved to `shell.json`:
 | **Look** | Body color, accent, opacity, blur, shadow, music glow, liquid motion |
 | **Pill** | What the resting pill shows, its face, 12/24-hour clock, open on hover, keep windows below, hide when idle, which changes it announces |
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
-| **Side** | Dock or undock the side panel, its clock face, seconds, the month, its width, and whether windows make room for it |
+| **Side** | Dock or undock the side panel, whether the screen edge brings a hidden one back, its clock face, seconds, the month, its width, whether windows make room for it, and the minefield |
 
 The pill shows whichever of these you pick, flipping through them: the
 **time**, the **date**, **alerts** (how many notifications wait, the
@@ -168,7 +189,12 @@ commands, so Omarchy's keybinds and scripts keep working:
   a bubble next to what's playing. The inbox survives shell restarts.
 * **Inbox**: click the bell (or press `SUPER+SHIFT+ALT+,`) to see everything
   waiting. Click a row to open that app, × on a row to clear it, or
-  **× Clear all** at the bottom.
+  **Clear** in the header for the lot. A cleared row turns to dust where it
+  stood and the rows under it close up.
+* **Snooze**: hover a row and click the moon (󰒲). It leaves the list for an
+  hour, then comes back at the top with a flash of the island's light. The
+  header counts the snoozed ones; click the count to have them back now.
+  Snoozed notifications survive a restart.
 * **Do not disturb** (`SUPER+CTRL+,`): nothing pops up, and everything still
   goes to the inbox. From the settings panel or the bell in the inbox it can
   also be timed: for an hour, or until 8 tomorrow morning.
@@ -250,12 +276,16 @@ apply as soon as you save the file.
 | `previews` | `"always"` | `"private"` hides a banner's text while the screen is recorded; `"never"` always hides it |
 | `groupNotifications` | `true` | Stack the inbox by app |
 | `notificationSound` | `false` | Play a chime when a notification arrives |
+| `snoozeMinutes` | `60` | How long a snoozed notification stays away |
 | `sideOpen` | `false` | The side panel is docked on the right edge |
+| `sideTucked` | `false` | The docked panel is tucked away at the screen edge |
+| `sideEdge` | `true` | Resting the pointer on the screen edge brings a tucked panel back; `false` leaves that to a click on the sliver |
 | `sideClock` | `"modern"` | The panel's clock face: `"modern"`, `"analog"`, `"retro"` or `"flip"` |
 | `sideSeconds` | `true` | Show seconds on the panel's clock (the second hand, the blinking colon, the seconds card) |
 | `sideCalendar` | `true` | Show the month in the panel |
 | `sideWidth` | `360` | How wide the panel is, from `300` to `520` |
-| `sidePush` | `false` | `true` moves windows aside for the panel instead of letting it lie over them |
+| `sidePush` | `true` | Windows make room for the panel; `false` lets it lie over them |
+| `sideGame` | `true` | A minefield to play in the panel when no notifications wait |
 | `idle` | `"pill"` | `"hidden"` removes the pill when nothing is live |
 | `idleFace` | `"ticker"` | What the resting pill shows: `"ticker"`, `"clock"`, `"lens"` (a camera lens, like the hardware island) or `"none"` |
 | `scale` | `1` | Size multiplier (0.6–2) |
@@ -359,16 +389,18 @@ omarchy-shell dynamic-island toggle        # bind it to a key in hyprland.conf
 omarchy-shell dynamic-island reserveSpace toggle   # on | off | toggle: windows below the island or under it
 omarchy-shell dynamic-island position right        # left | center | right | 0-100: slide it along the top
 omarchy-shell dynamic-island settings      # open the settings panel
-omarchy-shell dynamic-island side toggle   # toggle | open | close: the side panel docked on the right
+omarchy-shell dynamic-island side toggle   # toggle | open | hide | close: the side panel (toggle: out or tucked at the edge)
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
 omarchy-shell notifications mode work      # work | personal | play | off
 omarchy-shell notifications mute Slack today       # hour | today | always; `unmute Slack` undoes it
 omarchy-shell notifications modeMute play Slack    # keep an app quiet while a mode is on
+omarchy-shell notifications snooze "Standup" 30    # snooze the ones with that in the title (minutes; an hour if left out)
+omarchy-shell notifications wake           # bring every snoozed one back now
 omarchy-shell dynamic-island demo media    # preview: media paused split recording mic recording-expanded
                                            # volume brightness charging lowbattery notification
-                                           # notification-actions inbox
+                                           # notification-actions inbox reminders
                                            # track toast expanded idle-expanded timer stopwatch
                                            # activity calendar camera device outputs off
 ```
@@ -408,8 +440,8 @@ make && omarchy-shell dynamic-island toast "make" "done" "󰄬" green \
 shell does not always pick up a changed entry file for a keep-loaded panel on
 hot reload, so run `omarchy restart shell` after editing `Island.qml`.
 
-Tests (the model's rules, the drag, the settings controls and the flip
-card) run without the shell:
+Tests (the model's rules, the drag, the settings controls, the flip card,
+the minefield and the dust) run without the shell:
 
 ```bash
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -import tests/stubs -input tests/
@@ -419,14 +451,21 @@ Files:
 
 * `Island.qml`: state machine, data sources, window and IPC
 * `IslandModel.js`: pure logic (sizes, priorities, formatting, player choice,
-  position, the outline, colors, the pill's glances, modes and mutes, what
-  the side panel has room for, the clock's hands and LED segments)
+  position, the outline, colors, the pill's glances, modes and mutes,
+  snoozing, the side panel's states and what it has room for, the clock's
+  hands and LED segments, the minefield's rules, the grains of the dust,
+  the wording of a countdown)
 * `Notifications.qml`: the notification server, inbox, Do Not Disturb, mutes and modes
+* `Reminders.qml`: Omarchy's pending reminders, asked for while the side
+  panel is out
 * `SlideHandler.qml`: the drag that slides the island along the top
 * `SideDock.qml`: the side panel's own layer on the right edge of the screen;
-  `views/SidePanel.qml` is what it holds, with `SideCalendar.qml` and the
-  clock faces (`ClockModern`, `ClockAnalog`, `ClockRetro` with
-  `SevenSegment`, `ClockFlip` with `FlipCard`)
+  `views/SidePanel.qml` is what it holds, with `SideMedia.qml`,
+  `SideReminders.qml`, `SideCalendar.qml`, `Minefield.qml` and the clock faces (`ClockModern`,
+  `ClockAnalog`, `ClockRetro` with `SevenSegment`, `ClockFlip` with
+  `FlipCard`)
+* `views/Dust.qml`: a cleared notification turning to dust (a canvas fed a
+  picture of the row; no shaders to build)
 * `views/`: one file per island state, plus shared pieces; `SettingsView.qml`
   and its controls (`Segmented`, `SliderBar`, `Toggle`, `Swatches`, `Chips`,
   `SettingRow`) are the settings panel
