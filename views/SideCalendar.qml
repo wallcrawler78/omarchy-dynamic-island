@@ -3,7 +3,8 @@ import qs.Commons
 import "../IslandModel.js" as Model
 
 // The month in the side panel: today filled, the picked day ringed, a dot
-// under days with something on, and under the grid what that day holds
+// under days with something on, each day darker the more of its eight
+// working hours are booked, and under the grid what the picked day holds
 // (when the panel is tall enough to show it). Click an event to open its
 // link; the month's name brings you back to today.
 Rectangle {
@@ -26,6 +27,9 @@ Rectangle {
   readonly property var days: source.month(year, monthIndex)
   readonly property var dayEvents: days[Model.dayKey(selected)] || []
   readonly property bool hasCalendars: source.sources.length > 0
+  // How long the picked day's events take, for the line that names it.
+  readonly property string dayBooked: Model.bookedText(Model.bookedMs(dayEvents, selected))
+  readonly property bool lightSurface: Model.isLightColor(String(island.surface))
   readonly property int pad: island.s(12)
   readonly property real cellW: Math.floor((width - pad * 2) / 7)
 
@@ -147,16 +151,31 @@ Rectangle {
         readonly property bool inMonth: date.getMonth() === cal.monthIndex
         readonly property bool isToday: Model.dayKey(time) === cal.todayKey
         readonly property bool isSelected: time === cal.selected
-        readonly property bool busy: !!cal.days[Model.dayKey(time)]
+        readonly property var events: cal.days[Model.dayKey(time)]
+        readonly property bool busy: !!events
+        // How much of an eight-hour day is booked: 0 to 1.
+        readonly property real load: busy ? Model.dayLoad(events, time) : 0
         width: cal.cellW
         height: island.s(Model.sideWeek)
+
+        // The more of the day is booked, the darker it is.
+        Rectangle {
+          visible: cell.load > 0 && !cell.isToday
+          anchors.centerIn: parent
+          width: island.s(23)
+          height: width
+          radius: Math.min(width / 2, island.innerRadius)
+          color: Util.alpha("#000000", Model.loadShade(cell.load, cal.lightSurface))
+          opacity: cell.inMonth ? 1 : 0.4
+        }
 
         Rectangle {
           anchors.centerIn: parent
           width: island.s(23)
           height: width
           radius: Math.min(width / 2, island.innerRadius)
-          color: cell.isToday ? island.accentColor
+          // Today keeps its color, and deepens the same way.
+          color: cell.isToday ? Qt.tint(island.accentColor, Util.alpha("#000000", 0.3 * cell.load))
             : (dayMouse.containsMouse ? Util.alpha(island.fg, 0.1) : "transparent")
           border.width: cell.isSelected && !cell.isToday ? Math.max(1, island.s(1.5)) : 0
           border.color: island.accentColor
@@ -230,6 +249,21 @@ Rectangle {
       font.pixelSize: island.f(11)
       font.weight: Font.DemiBold
       color: island.fgDim
+    }
+
+    // How much of that day is taken.
+    Text {
+      visible: cal.dayBooked !== ""
+      anchors.right: parent.right
+      anchors.rightMargin: island.s(4)
+      anchors.baseline: dayTitle.baseline
+      text: cal.dayBooked + " booked"
+      textFormat: Text.PlainText
+      renderType: Text.NativeRendering
+      font.family: island.fontFamily
+      font.pixelSize: island.f(10)
+      font.features: { "tnum": 1 }
+      color: Util.alpha(island.fg, 0.45)
     }
 
     Column {

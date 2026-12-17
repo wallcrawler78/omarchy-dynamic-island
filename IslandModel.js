@@ -246,7 +246,7 @@ function icsUnescape(v) {
 var weekdayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
 
 function occurrence(ev, start, duration) {
-  return { title: ev.title, start: start, end: start + duration, allDay: ev.allDay, url: ev.url, location: ev.location }
+  return { title: ev.title, start: start, end: start + duration, allDay: ev.allDay, url: ev.url, location: ev.location, free: ev.free === true }
 }
 
 // The link worth opening for an event: its URL, else the first meeting link
@@ -347,6 +347,8 @@ function parseIcs(text, from, to, includeAllDay) {
     else if (name === "X-GOOGLE-CONFERENCE") ev.url = ev.url || value.trim()
     else if (name === "EXDATE") value.split(",").forEach(function(v) { var x = icsDate(v); if (x) ev.exdates.push(x.time) })
     else if (name === "STATUS" && value.toUpperCase() === "CANCELLED") ev.cancelled = true
+    // Shown as free in its calendar: on the day, but it books no time.
+    else if (name === "TRANSP") ev.free = value.trim().toUpperCase() === "TRANSPARENT"
   }
   return events.filter(function(e) { return includeAllDay || !e.allDay })
     .sort(function(a, b) { return a.start - b.start })
@@ -373,6 +375,62 @@ function eventsByDay(events) {
     }
   }
   return map
+}
+
+// ------------------------------------------------------------ booked hours
+// A full day's work, against which a day's events are measured.
+var workdayHours = 8
+
+// How much of one day its events take, in milliseconds. `dayStart` is that
+// day's midnight. Only events with a time count (an all-day one books no
+// hours, nor does one its calendar shows as free); each is cut to the day,
+// and two at once are counted once.
+function bookedMs(events, dayStart) {
+  var from = Number(dayStart)
+  if (!isFinite(from)) return 0
+  var d = new Date(from)
+  var to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
+  var rows = Array.isArray(events) ? events : []
+  var spans = []
+  for (var i = 0; i < rows.length; i++) {
+    var e = rows[i]
+    if (!e || e.allDay || e.free === true) continue
+    var a = Math.max(from, Number(e.start))
+    var b = Math.min(to, Number(e.end))
+    if (b > a) spans.push([a, b])
+  }
+  spans.sort(function(x, y) { return x[0] - y[0] })
+  var total = 0
+  var reached = -Infinity
+  for (var k = 0; k < spans.length; k++) {
+    if (spans[k][1] <= reached) continue
+    total += spans[k][1] - Math.max(reached, spans[k][0])
+    reached = spans[k][1]
+  }
+  return total
+}
+// The same as a share of the working day: 0 for a free day, 1 for eight
+// hours or more.
+function dayLoad(events, dayStart) {
+  return Math.max(0, Math.min(1, bookedMs(events, dayStart) / (workdayHours * 3600000)))
+}
+// How dark that makes the day in the month: nothing for a free day, a first
+// step for anything at all, then deeper with every hour. A light body takes
+// less, so its dark numerals stay readable.
+function loadShade(load, light) {
+  var l = Number(load)
+  if (!isFinite(l) || l <= 0) return 0
+  l = Math.min(1, l)
+  return light === true ? 0.04 + 0.26 * l : 0.07 + 0.6 * l
+}
+// "5 hr 30 min", for the line under the month; nothing for a free day.
+function bookedText(ms) {
+  var minutes = Math.round((Number(ms) || 0) / 60000)
+  if (!(minutes > 0)) return ""
+  var hours = Math.floor(minutes / 60)
+  var rest = minutes % 60
+  if (hours === 0) return rest + " min"
+  return hours + " hr" + (rest > 0 ? " " + rest + " min" : "")
 }
 
 // Google's public holiday calendars, by ISO country code (each one checked

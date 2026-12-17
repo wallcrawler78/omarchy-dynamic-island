@@ -113,8 +113,12 @@ Top to bottom it holds:
   it (`42 sec`, `12 min`, `7 hr 12 min`, `2 days 5 hr`) and a ring that
   empties as it comes due. The last five minutes take the accent color.
   Point at one to read when it is due instead.
-* **The month**: today filled, a dot under days with something on. Click a
-  day to see what it holds, an event to open its link, the month's name to
+* **The month**: today filled, a dot under days with something on, and
+  each day darker the more of it is booked: its events' hours against an
+  eight-hour day, so a full day is the darkest. Two meetings at once count
+  once, and all-day events and ones your calendar shows as free book no
+  hours. Click a day to see what it holds and how long that comes to
+  (`5 hr 30 min booked`), an event to open its link, the month's name to
   come back to today.
 * **The clock** at the foot, in one of four faces. Click it to move on to the
   next, or hover it and pick from the dots:
@@ -400,7 +404,7 @@ omarchy-shell notifications snooze "Standup" 30    # snooze the ones with that i
 omarchy-shell notifications wake           # bring every snoozed one back now
 omarchy-shell dynamic-island demo media    # preview: media paused split recording mic recording-expanded
                                            # volume brightness charging lowbattery notification
-                                           # notification-actions inbox reminders
+                                           # notification-actions inbox reminders calendar (off ends it)
                                            # track toast expanded idle-expanded timer stopwatch
                                            # activity calendar camera device outputs off
 ```
@@ -454,7 +458,7 @@ Files:
   position, the outline, colors, the pill's glances, modes and mutes,
   snoozing, the side panel's states and what it has room for, the clock's
   hands and LED segments, the minefield's rules, the grains of the dust,
-  the wording of a countdown)
+  the wording of a countdown, how booked a day is)
 * `Notifications.qml`: the notification server, inbox, Do Not Disturb, mutes and modes
 * `Reminders.qml`: Omarchy's pending reminders, asked for while the side
   panel is out
