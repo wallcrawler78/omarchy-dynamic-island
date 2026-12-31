@@ -138,6 +138,8 @@ Top to bottom it holds:
     the ones that are off, the colon blinking.
   * **Flip**: split-flap cards whose leaves fall as the numbers change.
 
+<img src="assets/side-reminders.webp" width="300" alt="The foot of the side panel: three reminders counting down, the month below them, and a retro LED clock">
+
 A short screen keeps the notifications and gives up the day's events first,
 then all but the soonest reminder, then the month, then that last reminder,
 then the clock.
