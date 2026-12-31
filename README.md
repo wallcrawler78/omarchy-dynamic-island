@@ -18,7 +18,7 @@ backlight, and `gpu-screen-recorder` for recording.
 > It is a separate plugin with its own ID, so run one or the other, not both:
 > see [Coming from the original](#coming-from-the-original).
 
-![The island open on its settings, its inbox and a player, beside the docked side panel with notifications, media controls, reminders, a month and a clock](preview.png)
+![Dynamic Island Plus: the resting sliver, the open inbox, four pages of the settings panel, and the docked side panel with a minefield, a month and a retro clock](preview.png)
 
 ![The island's states: player, notifications, inbox, calendar, recording, timer, script activity, output picker, and the resting pills](assets/overview.webp)
 
@@ -148,6 +148,8 @@ right click to flag a mine, click a number that has all its flags to dig the
 rest around it. Clear every tile that hides nothing. Settings → Side turns
 it off.
 
+<img src="assets/side-panel.webp" width="300" alt="The docked side panel with no notifications: a minefield in play, the month below it and a retro LED clock at the foot">
+
 While the panel is out, a new notification lands straight in its list and
 the island's light flashes, instead of a banner dropping over your work;
 time-sensitive ones still show as banners. The pill carries on above it as
@@ -172,6 +174,13 @@ you touch it and saved to `shell.json`:
 | **Pill** | What the resting pill shows, its face, 12/24-hour clock, open on hover, keep windows below, hide when idle, which changes it announces |
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
 | **Side** | Dock or undock the side panel, whether the screen edge brings a hidden one back, its clock face, seconds, the month, its width, whether windows make room for it, and the minefield |
+
+| | | |
+|---|---|---|
+| ![The Shape page: style, corners, shoulders, thickness, width, size and position](assets/settings-shape.webp) | ![The Look page: body color, accent, opacity, effects and liquid motion](assets/settings-look.webp) | ![The Pill page: what the pill shows, its face, the clock and what it announces](assets/settings-pill.webp) |
+| Shape | Look | Pill |
+| ![The Alerts page: mode, Do Not Disturb, banners, previews, stacking and muted apps](assets/settings-alerts.webp) | ![The Side page: the side panel, its edge, clock face, width, windows and the minefield](assets/settings-side.webp) | |
+| Alerts | Side | |
 
 The pill shows whichever of these you pick, flipping through them: the
 **time**, the **date**, **alerts** (how many notifications wait, the
