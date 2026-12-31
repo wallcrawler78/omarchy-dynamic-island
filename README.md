@@ -11,6 +11,11 @@ It is a native Omarchy shell plugin (Quickshell QML running inside
 MPRIS, PipeWire and UPower through Quickshell's services, sysfs for the
 backlight, and `gpu-screen-recorder` for recording.
 
+> This is a fork of [Arjun010011/omarchy-dynamic-island](https://github.com/Arjun010011/omarchy-dynamic-island).
+> It adds a settings panel, a docked side panel and a fuller notification
+> center, proposed upstream in
+> [pull request #5](https://github.com/Arjun010011/omarchy-dynamic-island/pull/5).
+
 ![The island's states: player, notifications, inbox, calendar, recording, timer, script activity, output picker, and the resting pills](assets/overview.webp)
 
 ## What it shows
@@ -237,7 +242,7 @@ notifications back automatically.
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/Arjun010011/omarchy-dynamic-island --enable
+omarchy plugin add https://github.com/wallcrawler78/omarchy-dynamic-island --enable
 ```
 
 Or from a checkout:
