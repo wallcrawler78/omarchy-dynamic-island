@@ -310,6 +310,21 @@ omarchy plugin add https://github.com/wallcrawler78/omarchy-dynamic-island --ena
 Your notification inbox carries over. Settings start from their defaults,
 because they are kept under the plugin's ID in `shell.json`.
 
+### Updating
+
+Open the island, click the cog, and press **Check for updates** at the foot
+of the settings panel: it installs a newer version when there is one and
+restarts the shell so it runs. From a terminal it is two steps, since the
+shell only reads new code when it starts:
+
+```bash
+omarchy plugin update io.github.wallcrawler78.dynamic-island
+```
+
+```bash
+omarchy restart shell
+```
+
 ## Settings
 
 Settings live in the plugin's entry in `~/.config/omarchy/shell.json`. On
