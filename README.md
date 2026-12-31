@@ -1,4 +1,4 @@
-# Dynamic Island for Omarchy
+# Dynamic Island Plus for Omarchy
 
 An Apple-style Dynamic Island for [Omarchy](https://omarchy.org). A pill sits at
 the top of the screen and springs open into live activities: now playing,
@@ -11,10 +11,14 @@ It is a native Omarchy shell plugin (Quickshell QML running inside
 MPRIS, PipeWire and UPower through Quickshell's services, sysfs for the
 backlight, and `gpu-screen-recorder` for recording.
 
-> This is a fork of [Arjun010011/omarchy-dynamic-island](https://github.com/Arjun010011/omarchy-dynamic-island).
+> Dynamic Island Plus is a fork of [Arjun010011/omarchy-dynamic-island](https://github.com/Arjun010011/omarchy-dynamic-island).
 > It adds a settings panel, a docked side panel and a fuller notification
-> center, proposed upstream in
+> center, also proposed upstream in
 > [pull request #5](https://github.com/Arjun010011/omarchy-dynamic-island/pull/5).
+> It is a separate plugin with its own ID, so run one or the other, not both:
+> see [Coming from the original](#coming-from-the-original).
+
+![The island open on its settings, its inbox and a player, beside the docked side panel with notifications, media controls, reminders, a month and a clock](preview.png)
 
 ![The island's states: player, notifications, inbox, calendar, recording, timer, script activity, output picker, and the resting pills](assets/overview.webp)
 
@@ -245,13 +249,44 @@ notifications back automatically.
 omarchy plugin add https://github.com/wallcrawler78/omarchy-dynamic-island --enable
 ```
 
+It needs Omarchy 4 and nothing else: everything it reads (Quickshell,
+PipeWire, UPower, `gpu-screen-recorder`, `omarchy reminder`) ships with
+Omarchy. It is developed on Omarchy 4.6 with Hyprland.
+
+Enabling it changes two things outside its own settings, and both are undone
+when you disable or remove it (see [Uninstalling](#uninstalling)):
+
+* Omarchy's own `omarchy.notifications` and `omarchy.osd` plugins are switched
+  off, because the island shows notifications and on-screen popups itself. Set
+  `"notifications": false` or `"osd": false` to keep Omarchy's.
+* One keybinding (`SUPER + ALT + I`) is added to `~/.config/hypr/bindings.lua`
+  in a marked block, unless that key is already taken. Set `"keybind": false`
+  for none.
+
 Or from a checkout:
 
 ```bash
 ./dev-install.sh
 omarchy-shell shell rescanPlugins
-omarchy plugin enable omarchy-dynamic-island
+omarchy plugin enable io.github.wallcrawler78.dynamic-island
 ```
+
+### Coming from the original
+
+This plugin and `omarchy-dynamic-island` do the same job, so only one of them
+should be enabled. Remove the original, wait about ten seconds while it hands
+Omarchy's notifications back, then add this one:
+
+```bash
+omarchy plugin remove omarchy-dynamic-island
+```
+
+```bash
+omarchy plugin add https://github.com/wallcrawler78/omarchy-dynamic-island --enable
+```
+
+Your notification inbox carries over. Settings start from their defaults,
+because they are kept under the plugin's ID in `shell.json`.
 
 ## Settings
 
@@ -262,7 +297,7 @@ apply as soon as you save the file.
 
 ```json
 "plugins": [
-  { "id": "omarchy-dynamic-island", "style": "island", "scale": 1.1 }
+  { "id": "io.github.wallcrawler78.dynamic-island", "style": "island", "scale": 1.1 }
 ]
 ```
 
@@ -330,6 +365,10 @@ every key and script that popped the OSD now shows in the island. Set
 
 ## Uninstalling
 
+```bash
+omarchy plugin remove io.github.wallcrawler78.dynamic-island
+```
+
 Disabling or removing the plugin gives back everything it took over: Omarchy's
 notifications and on-screen display are switched back on, and its keybinding
 is removed from `bindings.lua`. The plugin checks a
@@ -379,7 +418,7 @@ On a MacBook with a notch, keep the default `"style": "notch"` and set the islan
 size of the notch so it looks like the notch itself coming alive:
 
 ```json
-{ "id": "omarchy-dynamic-island", "style": "notch",
+{ "id": "io.github.wallcrawler78.dynamic-island", "style": "notch",
   "background": "black", "notchWidth": 200, "notchHeight": 32, "notchRadius": 10 }
 ```
 
@@ -445,7 +484,7 @@ make && omarchy-shell dynamic-island toast "make" "done" "󰄬" green \
 ## Development
 
 `dev-install.sh` copies the working tree into
-`~/.config/omarchy/plugins/omarchy-dynamic-island` and validates it. The
+`~/.config/omarchy/plugins/io.github.wallcrawler78.dynamic-island` and validates it. The
 shell does not always pick up a changed entry file for a keep-loaded panel on
 hot reload, so run `omarchy restart shell` after editing `Island.qml`.
 
@@ -482,4 +521,6 @@ Files:
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). Based on
+[omarchy-dynamic-island](https://github.com/Arjun010011/omarchy-dynamic-island)
+by Arjun010011 and its contributors.

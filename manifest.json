@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "omarchy-dynamic-island",
-  "name": "Dynamic Island",
+  "id": "io.github.wallcrawler78.dynamic-island",
+  "name": "Dynamic Island Plus",
   "version": "1.0.0",
-  "author": "Arjun010011",
+  "author": "wallcrawler78, forked from Arjun010011",
   "license": "MIT",
-  "description": "An Apple-style Dynamic Island for Omarchy: music, notifications, timers, calendar, system popups and live activities in a notch at the top of the screen, in your theme's colors.",
+  "description": "A Dynamic Island with a notification center for Omarchy: music, notifications, timers, calendar and live activities in a notch or a floating pill you can slide along the top bar, with a settings panel and a side panel that docks to the screen edge with media controls, reminders, a month view and a clock. A fork of Arjun010011's omarchy-dynamic-island.",
   "kinds": [
     "panel"
   ],
