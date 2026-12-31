@@ -930,10 +930,12 @@ Item {
   Devices { island: root }
   Calendar { id: calendarSource; island: root }
   Activities { id: activitySource; island: root }
+  Updates { id: updateSource; island: root }
 
   readonly property var clocks: clockSource
   readonly property var calendar: calendarSource
   readonly property var activity: activitySource.current
+  readonly property var updates: updateSource
 
   function endActivity(id) { activitySource.end(id, "") }
 
@@ -1653,6 +1655,17 @@ Item {
     function addCalendar(link: string): string { root.addCalendar(link); return "ok" }
     function removeCalendar(link: string): string { root.removeCalendar(link); return "ok" }
     function addCalendarFromClipboard(): string { root.addCalendarFromClipboard(); return "ok" }
+    // Updates: check (only look), install (look, install what is newer and
+    // restart the shell), restart (finish an installed one). Says where
+    // things stand.
+    function update(action: string): string {
+      var a = String(action || "")
+      if (a === "check") updateSource.check("")
+      else if (a === "install") updateSource.check("restart")
+      else if (a === "restart") updateSource.restart()
+      else if (a !== "" && a !== "status") return "usage: update check|install|restart|status"
+      return updateSource.phase
+    }
     function state(): string {
       return JSON.stringify({
         view: root.view,
@@ -1690,6 +1703,8 @@ Item {
         nextEvent: root.calendar.next ? root.calendar.next.title : null,
         camera: root.cameraActive,
         outputs: root.audioOutputs.length,
+        updates: { phase: updateSource.phase, version: updateSource.version, latest: updateSource.latest,
+                   automatic: updateSource.automatic, says: updateSource.line.text },
         calendarTyping: root.calendarTyping,
         calendar: {
           sources: root.calendar.sources.length,
@@ -1759,7 +1774,7 @@ Item {
     anchors { top: true; left: true; right: true }
     // Tall enough for the biggest view (a full inbox or output list); only
     // the island itself takes input, the rest of the strip is click-through.
-    implicitHeight: root.s(360) + root.topMargin
+    implicitHeight: root.s(Model.settingsMaxHeight + 14) + root.topMargin
     color: "transparent"
 
     WlrLayershell.namespace: "dynamic-island"

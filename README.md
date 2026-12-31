@@ -184,6 +184,17 @@ you touch it and saved to `shell.json`:
 | ![The Alerts page: mode, Do Not Disturb, banners, previews, stacking and muted apps](assets/settings-alerts.webp) | ![The Side page: the side panel, its edge, clock face, width, windows and the minefield](assets/settings-side.webp) | |
 | Alerts | Side | |
 
+Under every page is the version you are running and **Check for updates**.
+It asks the place the plugin was installed from whether there is something
+newer, and when there is, installs it with Omarchy's own
+`omarchy plugin update` (which checks the new version and puts the old one
+back if it does not pass) and restarts the shell so the new version runs.
+Nothing is asked of the network until you press it. **Automatic** looks once
+a day instead, installs what it finds, and leaves the restart to you: the
+button then reads **Restart to finish**. A copy that was not installed with
+`omarchy plugin add`, or that has changes of its own, is left as it is and
+the line says so.
+
 The pill shows whichever of these you pick, flipping through them: the
 **time**, the **date**, **alerts** (how many notifications wait, the
 time-sensitive ones counted apart), **status** (snoozed or active), the
@@ -366,6 +377,7 @@ apply as soon as you save the file.
 | `inbox` | `true` | Show the bell for notifications waiting in the inbox |
 | `osd` | `true` | Show Omarchy's on-screen popups (volume, brightness, mic, …) in the island instead of at the bottom |
 | `volume`, `brightness`, `charging`, `trackChange`, `recording`, `mic` | `true` | Turn individual activities off |
+| `autoUpdate` | `false` | Look for a newer version of the plugin once a day and install it. Off, it only looks when you press Check for updates in the settings panel |
 
 The island also replaces Omarchy's on-screen display: the popups at the
 bottom of the screen for volume, brightness, microphone mute, keyboard
@@ -450,6 +462,7 @@ omarchy-shell dynamic-island position right        # left | center | right | 0-1
 omarchy-shell dynamic-island settings      # open the settings panel
 omarchy-shell dynamic-island side toggle   # toggle | open | hide | close: the side panel (toggle: out or tucked at the edge)
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
+omarchy-shell dynamic-island update install        # check | install | restart | status: look for a newer version, install it, finish with a shell restart
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
 omarchy-shell notifications mode work      # work | personal | play | off

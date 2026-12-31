@@ -143,12 +143,13 @@ function outputsSize(count) {
   return { w: 392, h: 16 + 22 + 8 + rows * 40 + (rows - 1) * 4 + 16, r: 36 }
 }
 
-// The settings panel is as tall as the page it is showing.
+// The settings panel is as tall as the page it is showing, up to this.
+var settingsMaxHeight = 376
 function settingsSize(height) {
   var base = sizes["settings"]
   var h = Number(height)
   if (!(h > 0)) return base
-  return { w: base.w, h: Math.max(200, Math.min(346, Math.round(h))), r: base.r }
+  return { w: base.w, h: Math.max(200, Math.min(settingsMaxHeight, Math.round(h))), r: base.r }
 }
 
 // The opened views that carry the settings cog in their top right corner.
@@ -816,7 +817,8 @@ var defaultSettings = {
   charging: true,
   trackChange: true,
   recording: true,
-  mic: true
+  mic: true,
+  autoUpdate: false
 }
 
 function missingSettings(settings) {
@@ -2073,4 +2075,107 @@ function dustAt(grain, t, into) {
   out.dx = grain.vx * ease * (grain.spark ? 1.5 : 1)
   out.dy = grain.vy * ease + Math.sin(grain.sway + age * 5) * 0.9 * age
   return out
+}
+
+// ------------------------------------------------------------------
+// Updates: this copy of the plugin against what its git remote publishes.
+// ------------------------------------------------------------------
+
+// When this code was read by the shell. The shell keeps code it has read
+// until it restarts, so an update that landed after this is on disk and not
+// yet running.
+var loadedAt = Date.now()
+
+// The update already announced in this shell (its "at"), so that a rebuilt
+// island does not announce it twice.
+var announcedUpdate = 0
+function announceUpdate(at) {
+  if (!(at > 0) || at === announcedUpdate) return false
+  announcedUpdate = at
+  return true
+}
+
+// The daily look for updates: due when none was made in this shell in the
+// last twenty hours. Saying it is due counts as making it.
+var autoCheckedAt = 0
+function autoCheckDue(now) {
+  if (autoCheckedAt > 0 && now - autoCheckedAt < 20 * 3600000) return false
+  autoCheckedAt = now
+  return true
+}
+
+// A version fit to show: what a remote calls itself is not trusted to be one.
+function safeVersion(value) {
+  var m = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/.exec(String(value === undefined || value === null ? "" : value).trim())
+  return m ? m[0] : ""
+}
+
+// What the check found, as it printed it, one "key=value" a line:
+// state (current, available, ahead, changed, offline, unmanaged), how many
+// commits behind, and the version on offer.
+var updateStates = ["current", "available", "ahead", "changed", "offline", "unmanaged"]
+function parseUpdateCheck(text) {
+  var out = { state: "failed", behind: 0, version: "" }
+  String(text || "").split("\n").forEach(function(line) {
+    var m = /^(state|behind|version)=(.*)$/.exec(line.trim())
+    if (!m) return
+    if (m[1] === "state") out.state = updateStates.indexOf(m[2]) !== -1 ? m[2] : "failed"
+    else if (m[1] === "behind") out.behind = Math.max(0, parseInt(m[2], 10) || 0)
+    else out.version = safeVersion(m[2])
+  })
+  return out
+}
+
+// What an install left behind (update.json), or null: whether it updated
+// anything, to which version, why not ("changed", "offline", "invalid",
+// "failed"), whether the shell restarted for it, and when (ms).
+function parseUpdateResult(text) {
+  var r
+  try { r = JSON.parse(String(text || "")) } catch (e) { return null }
+  if (!r || typeof r !== "object" || !(Number(r.at) > 0)) return null
+  var why = String(r.why || "")
+  return {
+    updated: r.updated === true,
+    version: safeVersion(r.version),
+    why: ["changed", "offline", "invalid", "failed"].indexOf(why) !== -1 ? why : "",
+    restart: ["done", "pending", "refused"].indexOf(String(r.restart)) !== -1 ? String(r.restart) : "none",
+    at: Number(r.at) * 1000
+  }
+}
+
+// Where a finished install leaves the settings panel, for code that was read
+// at `loaded`: "restart" while the new code is on disk and the old is still
+// running, "updated" for a few minutes once the new code runs, "current" when
+// there was nothing newer, the reason when it failed, "" when the result is
+// too old to say anything.
+function updatePhase(result, loaded, now) {
+  if (!result) return ""
+  if (result.updated) {
+    if (result.at > loaded) return "restart"
+    return now - result.at < 5 * 60000 ? "updated" : ""
+  }
+  if (now - result.at > 60000) return ""
+  return result.why || "current"
+}
+
+// The settings panel's line for each phase: what it says, in which tone
+// ("", "busy", "good" or "bad"), and what its button offers ("check",
+// "restart", or "" for nothing to press).
+function updateLine(phase, info) {
+  var v = info && info.version ? String(info.version) : ""
+  switch (String(phase)) {
+  case "checking":  return { text: "Checking for updates…", tone: "busy", action: "" }
+  case "updating":  return { text: v ? "Updating to " + v + "…" : "Updating…", tone: "busy", action: "" }
+  case "current":   return { text: "Up to date", tone: "good", action: "check" }
+  case "available": return { text: v ? "Version " + v + " is available" : "An update is available", tone: "", action: "check" }
+  case "updated":   return { text: v ? "Updated to " + v : "Updated", tone: "good", action: "check" }
+  case "restart":   return { text: (v ? "Version " + v : "The update") + " is installed", tone: "good", action: "restart" }
+  case "ahead":     return { text: "This copy is newer than the published one", tone: "", action: "check" }
+  case "changed":   return { text: "This copy has changes of its own: update it with git", tone: "bad", action: "check" }
+  case "offline":   return { text: "Couldn't reach the plugin's repository", tone: "bad", action: "check" }
+  case "unmanaged": return { text: "Not installed with omarchy plugin add, so nothing to update from", tone: "", action: "" }
+  case "invalid":   return { text: "The new version did not pass Omarchy's check, so it was not installed", tone: "bad", action: "check" }
+  case "failed":    return { text: "The update didn't go through", tone: "bad", action: "check" }
+  }
+  return { text: "", tone: "", action: "check" }
 }

@@ -491,7 +491,7 @@ Item {
 
     function test_the_panel_is_as_tall_as_its_page() {
       compare(Model.sizeFor("settings", { settingsHeight: 280 }, null).h, 280)
-      compare(Model.sizeFor("settings", { settingsHeight: 9000 }, null).h, Model.settingsSize(346).h)
+      compare(Model.sizeFor("settings", { settingsHeight: 9000 }, null).h, Model.settingsMaxHeight)
       compare(Model.sizeFor("settings", { settingsHeight: 10 }, null).h, 200)
       compare(Model.sizeFor("settings", {}, null).h, Model.sizes["settings"].h)
     }

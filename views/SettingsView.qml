@@ -89,7 +89,8 @@ Item {
 
   // The island is told how tall this page is and grows or shrinks to it.
   readonly property var pages: [shapePage, lookPage, pillPage, alertsPage, sidePage]
-  readonly property real wanted: (frame.y + pages[page].implicitHeight + pad) * 1000 / Math.max(1, island.s(1000))
+  readonly property real wanted: (frame.y + pages[page].implicitHeight + foot.height + island.s(6) + pad)
+    * 1000 / Math.max(1, island.s(1000))
   Binding { target: view.island; property: "settingsHeight"; value: view.wanted }
 
   Item {
@@ -97,7 +98,7 @@ Item {
     x: view.pad
     y: island.s(48)
     width: parent.width - view.pad * 2
-    height: parent.height - y - view.pad
+    height: parent.height - y - view.pad - foot.height - island.s(6)
     clip: true
 
     Row {
@@ -754,6 +755,89 @@ Item {
             value: view.island.sideGame
             onPicked: function(value) { view.island.changeSetting("sideGame", value) }
           }
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- footer
+  // Under every page: which version this is, and the way to a newer one.
+  Item {
+    id: foot
+    readonly property var updates: view.island.updates
+    readonly property var line: updates.line
+    x: view.pad
+    y: parent.height - view.pad - height + island.s(3)
+    width: parent.width - view.pad * 2
+    height: island.s(22)
+
+    Text {
+      anchors.left: parent.left
+      anchors.leftMargin: island.s(12)
+      anchors.right: footControls.left
+      anchors.rightMargin: island.s(10)
+      anchors.verticalCenter: parent.verticalCenter
+      text: foot.line.text !== "" ? foot.line.text
+        : foot.updates.name + (foot.updates.version ? "  " + foot.updates.version : "")
+      elide: Text.ElideRight
+      textFormat: Text.PlainText
+      renderType: Text.NativeRendering
+      font.family: island.textFamily
+      font.pixelSize: island.f(11)
+      color: foot.line.tone === "bad" ? island.urgentColor
+        : (foot.line.tone === "good" ? island.greenColor : island.fgDim)
+
+      Behavior on color { ColorAnimation { duration: Style.duration(140) } }
+    }
+
+    Row {
+      id: footControls
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      height: parent.height
+      spacing: island.s(10)
+
+      Caption { text: "Automatic" }
+      Toggle {
+        anchors.verticalCenter: parent.verticalCenter
+        island: view.island
+        checked: foot.updates.automatic
+        onToggled: function(value) { view.island.changeSetting("autoUpdate", value) }
+      }
+
+      Rectangle {
+        id: footButton
+        readonly property bool live: foot.line.action !== "" && !foot.updates.busy
+        anchors.verticalCenter: parent.verticalCenter
+        width: footLabel.implicitWidth + island.s(22)
+        height: island.s(22)
+        radius: Math.min(height / 2, island.innerRadius)
+        color: Util.alpha(island.accentColor, !live ? 0.1 : (footMouse.pressed ? 0.34 : (footMouse.containsMouse ? 0.26 : 0.18)))
+        opacity: live ? 1 : 0.55
+
+        Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+        Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
+
+        Text {
+          id: footLabel
+          anchors.centerIn: parent
+          text: foot.line.action === "restart" ? "Restart to finish"
+            : (foot.line.tone === "bad" ? "Try again" : "Check for updates")
+          textFormat: Text.PlainText
+          renderType: Text.NativeRendering
+          font.family: island.textFamily
+          font.pixelSize: island.f(11)
+          font.weight: Font.DemiBold
+          color: island.accentColor
+        }
+
+        MouseArea {
+          id: footMouse
+          anchors.fill: parent
+          enabled: footButton.live
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: foot.updates.act()
         }
       }
     }
