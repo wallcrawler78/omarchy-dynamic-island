@@ -31,7 +31,7 @@ var sizes = {
   "activity-expanded": { w: 392, h: 104, r: 38 },
   "calendar-expanded": { w: 500, h: 262, r: 40 },
   "notification-actions": { w: 404, h: 118, r: 38 },
-  "settings":      { w: 468, h: 310, r: 38 }
+  "settings":      { w: 500, h: 310, r: 38 }
 }
 
 // Compact activities in priority order. The first one present owns the pill;
@@ -2075,6 +2075,99 @@ function dustAt(grain, t, into) {
   out.dx = grain.vx * ease * (grain.spark ? 1.5 : 1)
   out.dy = grain.vy * ease + Math.sin(grain.sway + age * 5) * 0.9 * age
   return out
+}
+
+// ------------------------------------------------------------------
+// Calendar links: what can be a calendar, and what to say of one that isn't.
+// ------------------------------------------------------------------
+
+var googleFeedHint = "That is a link to the Google Calendar page, not to the calendar itself. " +
+  "In Google Calendar open Settings, choose the calendar, and copy \"Secret address in iCal format\"."
+
+// Google's calendar pages (the share link with ?cid=, the embed link, the
+// app itself) live on the same host as its feeds; only a feed has /ical/.
+function isGoogleCalendarPage(link) {
+  var l = String(link || "")
+  if (!/^(https?|webcal):\/\/(calendar\.google\.com|www\.google\.com\/calendar)(\/|\?|$)/i.test(l)) return false
+  return l.replace(/[?#].*$/, "").indexOf("/ical/") === -1
+}
+
+// What is wrong with a link before it is even tried, or "" for one worth
+// trying: a web address, a webcal one, or the path of a file.
+function calendarLinkProblem(link) {
+  var l = String(link || "").trim()
+  if (l === "") return "Paste the calendar's link first."
+  var web = /^(https?|webcal):\/\/[^\s\/]+\.[^\s]+$/i.test(l) || /^(https?|webcal):\/\/(localhost|\[?[0-9a-f:.]+\]?)(:\d+)?(\/\S*)?$/i.test(l)
+  var file = /^(\/|~\/)./.test(l)
+  if (!web && !file)
+    return "That is not a link. A calendar's address starts with https:// or webcal://, or is the path of an .ics file."
+  if (web && isGoogleCalendarPage(l)) return googleFeedHint
+  return ""
+}
+
+// How a link's last fetch went: "ok", "wrong" (the link itself is no good
+// and will not get better), or "away" (it could not be reached this time).
+function calendarStatusKind(status) {
+  var st = String(status || "")
+  if (st === "ok") return "ok"
+  if (st === "not a calendar" || st === "file not found" || st === "too large") return "wrong"
+  var m = /^HTTP (\d+)$/.exec(st)
+  if (m) return +m[1] >= 400 && +m[1] < 500 && +m[1] !== 408 && +m[1] !== 429 ? "wrong" : "away"
+  return "away"
+}
+
+// What to say of a link that was tried and came back as `status`: `text`
+// for where there is room to explain, `short` for a list row or the pill.
+function calendarProblem(link, status) {
+  var l = String(link || "")
+  var st = String(status || "")
+  if (st === "not a calendar") {
+    if (isGoogleCalendarPage(l)) return { text: googleFeedHint, short: "not a calendar feed" }
+    return { text: "That link opened, but what came back is not a calendar. It has to be the calendar's .ics address.",
+             short: "not a calendar" }
+  }
+  if (st === "file not found") return { text: "There is no file at that path.", short: "no such file" }
+  if (st === "too large") return { text: "That calendar is too large to read (over 4 MB).", short: "too large" }
+  if (st === "unreachable")
+    return { text: "That address could not be reached. Check the link and your connection.", short: "can't be reached" }
+  var m = /^HTTP (\d+)$/.exec(st)
+  if (m) {
+    var code = +m[1]
+    // Google's "public address" 404s unless the calendar is public; the
+    // secret address is what people almost always want.
+    if (code === 404 && l.indexOf("calendar.google.com") !== -1 && l.indexOf("/public/") !== -1)
+      return { text: "Google refused the public address (404): that calendar is not public. Use \"Secret address in iCal format\" instead.",
+               short: "not public" }
+    if (code === 401 || code === 403)
+      return { text: "The server refused that link (" + code + "). It may need the calendar's private or secret address.",
+               short: "refused (" + code + ")" }
+    if (code === 404 || code === 410)
+      return { text: "There is no calendar at that address (" + code + "). Copy the link again from your calendar's settings.",
+               short: "not found (" + code + ")" }
+    return { text: "The server answered with an error (" + code + ").", short: "error " + code }
+  }
+  return { text: "That link didn't work" + (st ? ": " + st : "") + ".", short: st || "didn't work" }
+}
+
+// A link as a list shows it: whose calendar it is, never the private part
+// of its address.
+function calendarLabel(link) {
+  var l = String(link || "").trim()
+  if (/^(\/|~\/)/.test(l)) return l
+  var m = /^[a-z]+:\/\/([^\/?#]+)([^?#]*)/i.exec(l)
+  if (!m) return l
+  var host = m[1].replace(/^[^@]*@/, "")
+  var path = m[2] || ""
+  var google = /\/calendar\/ical\/([^\/]+)\//.exec(path)
+  if (google && /google\.com$/i.test(host)) {
+    var id = google[1]
+    try { id = decodeURIComponent(id) } catch (e) {}
+    return "Google · " + id
+  }
+  var last = path.replace(/\/+$/, "").split("/").pop() || ""
+  // A long last part is a key more often than a name.
+  if (last.length > 28 || !/\.[A-Za-z0-9]{2,5}$/.test(last)) last = ""
+  return last ? host + " · " + last : host
 }
 
 // ------------------------------------------------------------------

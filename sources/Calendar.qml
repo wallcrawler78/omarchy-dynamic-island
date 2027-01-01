@@ -64,18 +64,55 @@ Item {
     return out
   }
 
+  // The user's own calendars: everything but the holidays.
+  readonly property var own: sources.filter(function(l) { return l !== holidayLink })
+  // Those whose link is no good (not a calendar, refused, gone): they stay
+  // listed with what is wrong until they are removed. One that merely could
+  // not be reached this time is not among them.
+  readonly property var broken: own.filter(function(l) {
+    var st = status[l]
+    return st !== undefined && Model.calendarStatusKind(st) === "wrong"
+  })
+
   readonly property string addedDir: Quickshell.env("HOME") + "/.config/omarchy/dynamic-island"
   readonly property string addedPath: addedDir + "/calendars.json"
 
+  // Try a link: it is kept only if it turns out to be a calendar. False
+  // when it is not even worth trying, with why in lastResult.
   function add(link) {
     var l = String(link || "").trim()
-    if (!l) return
+    resultTimer.stop()
+    var problem = Model.calendarLinkProblem(l)
+    if (problem !== "") {
+      fail(l, problem, "Not a calendar link", "")
+      return false
+    }
+    justAddedNew = sources.indexOf(l) === -1
     justAdded = l
+    failedLink = ""
     lastResult = null
-    var next = added.filter(function(x) { return x !== l })
+    if (!justAddedNew) { refresh(); return true }
+    var next = added.slice()
     next.push(l)
     added = next
     addedFile.setText(JSON.stringify(next, null, 2) + "\n")
+    return true
+  }
+
+  // The link stays in the field to be put right, with what was wrong.
+  function fail(link, text, label, value) {
+    failedLink = link
+    lastResult = { ok: false, text: "󰀦  " + text }
+    if (island) island.showHud({ key: "calendar", layout: "label", label: label, icon: "󰃮",
+                                 valueText: value, color: island.urgentColor, duration: 5000 })
+  }
+
+  // Someone is putting the link right: what was wrong with the old one is
+  // no longer news.
+  function clearResult() {
+    resultTimer.stop()
+    lastResult = null
+    failedLink = ""
   }
 
   function remove(link) {
@@ -197,13 +234,19 @@ Item {
 
   // source link -> "ok" or what went wrong, from the last fetch.
   property var status: ({})
-  // A link just added from the calendar view: report how it went.
+  // A link being tried: report how it went. Whether it is new (and so is
+  // dropped again if it fails) or was already among the calendars.
   property string justAdded: ""
+  property bool justAddedNew: false
+  readonly property bool checking: justAdded !== ""
+  // The link that last failed, for the field to offer back.
+  property string failedLink: ""
 
-  // The outcome of the last add, shown inside the calendar view (the HUD
-  // is hidden while the view is open): { ok: bool, text: string }.
+  // The outcome of the last add, shown where calendars are managed (the
+  // HUD is hidden while the island is open): { ok: bool, text: string }.
+  // Good news goes away by itself; bad news stays until the link is edited.
   property var lastResult: null
-  Timer { id: resultTimer; interval: 7000; onTriggered: calendar.lastResult = null }
+  Timer { id: resultTimer; interval: 7000; onTriggered: if (calendar.lastResult && calendar.lastResult.ok) calendar.lastResult = null }
 
   function statusOf(link) { return status[String(link)] || "" }
 
@@ -248,27 +291,48 @@ Item {
 
   function reportAdded() {
     var link = justAdded
-    if (!link || !island) return
+    if (!link) return
     var st = statusOf(link)
-    if (!st) return
+    // A fetch that began before the link was added says nothing of it;
+    // one that had it and came back without a word about it failed.
+    if (!st) {
+      if (fetchedSources.indexOf(link) === -1) return
+      st = "unreachable"
+    }
     justAdded = ""
     if (st === "ok") {
       var count = Model.parseIcs(raw, Date.now() - 30 * 86400000, Date.now() + 60 * 86400000, true).length
+      failedLink = ""
       lastResult = { ok: true, text: "󰄬  Calendar added · " + count + (count === 1 ? " event" : " events") + " around now" }
       resultTimer.restart()
-      island.showHud({ key: "calendar", layout: "label", label: "Calendar added", icon: "󰃭",
-                       valueText: count + (count === 1 ? " event" : " events"), color: island.greenColor, duration: 2600 })
-    } else {
-      // Google's "public address" 404s unless the calendar is public; the
-      // secret address is what people almost always want.
-      var google = link.indexOf("calendar.google.com") !== -1 && link.indexOf("/public/") !== -1 && st === "HTTP 404"
-      lastResult = { ok: false, text: google
-        ? "󰀦  Google refused the public address (404). Use \"Secret address in iCal format\"."
-        : "󰀦  That link didn't work: " + st }
-      resultTimer.restart()
-      island.showHud({ key: "calendar", layout: "label",
-                       label: google ? "Use Google's secret iCal address" : "Calendar link didn't work",
-                       icon: "󰃮", valueText: google ? "404" : st, color: island.urgentColor, duration: 5000 })
+      if (island) island.showHud({ key: "calendar", layout: "label", label: "Calendar added", icon: "󰃭",
+                                   valueText: count + (count === 1 ? " event" : " events"), color: island.greenColor, duration: 2600 })
+      return
+    }
+    reject(link, st)
+  }
+
+  // A link that did not work is not kept: a dead one would sit among the
+  // calendars with nothing to show for itself.
+  function reject(link, st) {
+    if (justAddedNew && added.indexOf(link) !== -1) {
+      added = added.filter(function(x) { return x !== link })
+      addedFile.setText(JSON.stringify(added, null, 2) + "\n")
+    }
+    var problem = Model.calendarProblem(link, st)
+    fail(link, problem.text, "Calendar link didn't work", problem.short)
+  }
+
+  // A check that never comes back (the fetch itself gives up well before
+  // this) must not leave the field waiting forever.
+  Timer {
+    interval: 60000
+    running: calendar.checking
+    onTriggered: {
+      var link = calendar.justAdded
+      if (!link) return
+      calendar.justAdded = ""
+      calendar.reject(link, "unreachable")
     }
   }
 

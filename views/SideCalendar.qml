@@ -6,7 +6,9 @@ import "../IslandModel.js" as Model
 // under days with something on, each day darker the more of its eight
 // working hours are booked, and under the grid what the picked day holds
 // (when the panel is tall enough to show it). Click an event to open its
-// link; the month's name brings you back to today.
+// link; the month's name brings you back to today. The + beside the arrows
+// goes to where calendars are added and removed, and turns into a warning
+// while one of them is not working.
 Rectangle {
   id: cal
 
@@ -26,7 +28,10 @@ Rectangle {
   readonly property int weeks: Model.weeksIn(year, monthIndex, firstWeekday)
   readonly property var days: source.month(year, monthIndex)
   readonly property var dayEvents: days[Model.dayKey(selected)] || []
-  readonly property bool hasCalendars: source.sources.length > 0
+  // A calendar of the user's own (the holidays do not count), and whether
+  // one of them has a link that is no good.
+  readonly property bool hasCalendars: source.own.length > 0
+  readonly property bool hasBroken: source.broken.length > 0
   // How long the picked day's events take, for the line that names it.
   readonly property string dayBooked: Model.bookedText(Model.bookedMs(dayEvents, selected))
   readonly property bool lightSurface: Model.isLightColor(String(island.surface))
@@ -91,6 +96,16 @@ Rectangle {
     Row {
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
+
+      // Always there, whatever the day below has room for.
+      IconButton {
+        implicitWidth: island.s(24)
+        glyph: cal.hasBroken ? "󰀦" : "󰐕"
+        glyphSize: island.f(12)
+        color: cal.hasBroken ? island.urgentColor : island.fg
+        fontFamily: island.fontFamily
+        onClicked: island.manageCalendars()
+      }
 
       IconButton {
         implicitWidth: island.s(24)
@@ -343,28 +358,32 @@ Rectangle {
         }
       }
 
-      // Nothing on, no calendars yet, or more than fit: one line that
-      // opens the full calendar.
+      // Nothing on, or more than fit: one line. It leads somewhere when
+      // there is somewhere to go: the full calendar for the rest of a busy
+      // day, the calendars themselves when there are none yet or one of
+      // them is not working.
       Rectangle {
         id: more
-        readonly property string say: !cal.hasCalendars ? "Add a calendar"
-          : (day.over ? "+" + (cal.dayEvents.length - day.shown.length) + " more" : "Nothing scheduled")
-        readonly property bool link: !cal.hasCalendars || day.over
+        readonly property string why: day.over ? "more" : (!cal.hasCalendars ? "add" : (cal.hasBroken ? "broken" : ""))
+        readonly property string say: why === "more" ? "+" + (cal.dayEvents.length - day.shown.length) + " more"
+          : (why === "add" ? "󰃭  Add a calendar" : (why === "broken" ? "󰀦  A calendar link isn't working" : "Nothing scheduled"))
+        readonly property bool link: why !== ""
         visible: day.over || cal.dayEvents.length === 0
         width: parent.width
         height: island.s(Model.sideEventRow - 4)
         radius: island.innerRadius * 0.6
-        color: link ? Util.alpha(island.fg, moreMouse.containsMouse ? 0.1 : 0.045) : "transparent"
+        color: !link ? "transparent"
+          : Util.alpha(why === "broken" ? island.urgentColor : island.fg, moreMouse.containsMouse ? 0.14 : (why === "broken" ? 0.09 : 0.045))
 
         Text {
           x: island.s(more.link ? 10 : 4)
           anchors.verticalCenter: parent.verticalCenter
-          text: (!cal.hasCalendars ? "󰃭  " : "") + more.say
+          text: more.say
           textFormat: Text.PlainText
           renderType: Text.NativeRendering
-          font.family: more.link && !cal.hasCalendars ? island.fontFamily : island.textFamily
+          font.family: more.why === "add" || more.why === "broken" ? island.fontFamily : island.textFamily
           font.pixelSize: island.f(11)
-          color: more.link ? island.fg : island.fgDim
+          color: more.why === "broken" ? island.urgentColor : (more.link ? island.fg : island.fgDim)
         }
 
         MouseArea {
@@ -373,7 +392,7 @@ Rectangle {
           enabled: more.link
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: island.openCalendar()
+          onClicked: more.why === "more" ? island.openCalendar() : island.manageCalendars()
         }
       }
     }

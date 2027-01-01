@@ -4,9 +4,9 @@ import qs.Commons as Commons
 import "../IslandModel.js" as Model
 
 // The island's own settings, behind the cog in an opened island's corner.
-// Five pages: its shape, its look, what the resting pill does, how
-// notifications arrive, and the side panel. The panel is as tall as the
-// page showing.
+// Six pages: its shape, its look, what the resting pill does, how
+// notifications arrive, the side panel, and the calendars. The panel is as
+// tall as the page showing.
 // Every control writes one key of the plugin's entry in shell.json through
 // the island (changeSetting), which applies it at once.
 Item {
@@ -71,8 +71,10 @@ Item {
       { label: "Look", value: 1 },
       { label: "Pill", value: 2 },
       { label: "Alerts", value: 3 },
-      { label: "Side", value: 4 }
+      { label: "Side", value: 4 },
+      { label: "Calendar", value: 5 }
     ]
+    cellPad: island.s(8)
     value: view.page
     onPicked: function(value) { view.page = value }
   }
@@ -88,7 +90,9 @@ Item {
   }
 
   // The island is told how tall this page is and grows or shrinks to it.
-  readonly property var pages: [shapePage, lookPage, pillPage, alertsPage, sidePage]
+  readonly property var pages: [shapePage, lookPage, pillPage, alertsPage, sidePage, calendarPage]
+  // A page's text field gives the keyboard back when the page is left.
+  onPageChanged: island.fieldFocused = false
   readonly property real wanted: (frame.y + pages[page].implicitHeight + foot.height + island.s(6) + pad)
     * 1000 / Math.max(1, island.s(1000))
   Binding { target: view.island; property: "settingsHeight"; value: view.wanted }
@@ -754,6 +758,50 @@ Item {
             options: [{ label: "Minefield", value: true }, { label: "Nothing", value: false }]
             value: view.island.sideGame
             onPicked: function(value) { view.island.changeSetting("sideGame", value) }
+          }
+        }
+      }
+
+      // -------------------------------------------------------- Calendar
+      Column {
+        id: calendarPage
+        width: frame.width
+        spacing: view.rowGap
+        enabled: view.page === 5
+
+        // Add one by its link, see what is wrong with one, remove one.
+        CalendarSources {
+          island: view.island
+          active: view.page === 5
+          width: parent.width
+          pickerHeight: island.s(176)
+          height: Math.min(implicitHeight, island.s(176))
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Next meeting"
+          Caption { text: "in the island as it nears" }
+          Toggle {
+            id: meetingToggle
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            checked: view.island.setting("calendar", true) !== false
+            onToggled: function(value) { view.island.changeSetting("calendar", value) }
+          }
+        }
+
+        SettingRow {
+          island: view.island
+          label: "Heads-up"
+          available: meetingToggle.checked
+          SliderBar {
+            anchors.verticalCenter: parent.verticalCenter
+            island: view.island
+            from: 5; to: 60; step: 5
+            value: Math.max(5, Math.min(60, Number(view.island.setting("calendarLeadMinutes", 15)) || 15))
+            suffix: " min"
+            onMoved: function(value) { view.island.changeSetting("calendarLeadMinutes", value) }
           }
         }
       }

@@ -166,7 +166,7 @@ lets it lie over them instead. Floating windows go where you put them.
 ## The settings panel
 
 Open the island and click the cog in its top right corner: whatever was
-showing slides away and the settings slide in. Five pages, each applied as
+showing slides away and the settings slide in. Six pages, each applied as
 you touch it and saved to `shell.json`:
 
 | Page | What is on it |
@@ -176,6 +176,7 @@ you touch it and saved to `shell.json`:
 | **Pill** | What the resting pill shows, its face, 12/24-hour clock, open on hover, keep windows below, hide when idle, which changes it announces |
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
 | **Side** | Dock or undock the side panel, whether the screen edge brings a hidden one back, its clock face, seconds, the month, its width, whether windows make room for it, and the minefield |
+| **Calendar** | Add a calendar by its link, see which of them is not working and why, remove one, the holidays, whether the next meeting shows in the island and how early |
 
 | | | |
 |---|---|---|
@@ -422,10 +423,20 @@ Open it by clicking the island when nothing is playing and then the date
 
 It shows the month with today highlighted and a dot on every day that has
 something on it; click a day to see its events, and click an event to open
-its meeting link (Meet, Zoom, Teams). Press **+** to paste a calendar link (they are kept in
-`~/.config/omarchy/dynamic-island/calendars.json`);
-each added calendar has an × to remove it. Scripts can do the same with
-`omarchy-shell dynamic-island addCalendar <link>` / `removeCalendar <link>`.
+its meeting link (Meet, Zoom, Teams). Press **+** to paste a calendar link;
+each added calendar has an × to remove it. The same list is on the
+**Calendar** page of the settings panel, and behind the **+** above the
+month in the side panel.
+
+A link is tried before it is kept (in
+`~/.config/omarchy/dynamic-island/calendars.json`). One that is not a
+calendar, is refused or cannot be reached stays in the field with what was
+wrong, to be put right or replaced, and nothing is saved. If a calendar that
+used to work stops, it stays listed with the reason, the **+** turns into a
+warning, and the side panel says a calendar link isn't working: click it to
+get to the list. Scripts can do the same with
+`omarchy-shell dynamic-island addCalendar <link>` / `removeCalendar <link>`,
+and `omarchy-shell dynamic-island calendars` opens the list.
 
 **Holidays** are on out of the box: the island picks your country from the
 system timezone and shows its public holidays and festivals (from Google's
@@ -437,7 +448,8 @@ same: `"auto"`, `"off"`, or a country code like `"IN"`.
 Any calendar that can give you an `.ics` link works:
 
 * **Google Calendar**: Settings → your calendar → Integrate calendar → **"Secret
-  address in iCal format"**. The "Public address" only works if the calendar
+  address in iCal format"**. (Not the link in the browser's address bar or
+  from "Share": those open Google Calendar's page, and the island says so.) The "Public address" only works if the calendar
   is public (otherwise Google answers 404). Each calendar, and each Google
   account (personal, work), has its own secret address. Google refreshes these
   feeds on its own schedule, so a brand-new event can take a few hours to appear

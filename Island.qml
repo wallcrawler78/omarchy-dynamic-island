@@ -941,10 +941,39 @@ Item {
 
   // ---- calendar view
   property bool calendarOpen: false
-  // The "add calendar" field. Kept here (not in the view) so the keyboard
-  // grab below is derived from it and can never get out of step with it.
+  // The pane where calendars are added and removed, in the calendar view.
   property bool calendarAdding: false
-  readonly property bool calendarTyping: calendarAdding && view === "calendar-expanded"
+  // A text field of the island's is in use: the calendar link field, in
+  // that pane or on the Calendar page of Settings. Kept here (not in the
+  // views) so the keyboard grab below is derived from it and can never get
+  // out of step with it.
+  property bool fieldFocused: false
+  readonly property bool calendarTyping: fieldFocused
+    && ((calendarAdding && view === "calendar-expanded") || view === "settings")
+  onCalendarAddingChanged: fieldFocused = calendarAdding
+  // A field left alone, the pointer gone elsewhere: the keyboard is not
+  // the island's to keep. Typing (fieldTouched) starts the wait again.
+  function fieldTouched() { if (fieldIdle.running) fieldIdle.restart() }
+  Timer {
+    id: fieldIdle
+    interval: 30000
+    running: root.calendarTyping && !root.hovered
+    onTriggered: {
+      root.fieldFocused = false
+      if (root.userExpanded && !root.hovered) {
+        collapseTimer.interval = 1400
+        collapseTimer.restart()
+      }
+    }
+  }
+
+  // The keyboard goes back as soon as neither place with a field is showing.
+  Connections {
+    target: root
+    function onViewChanged() {
+      if (root.view !== "calendar-expanded" && root.view !== "settings") root.fieldFocused = false
+    }
+  }
 
   function openCalendar() {
     hud = null
@@ -961,6 +990,25 @@ Item {
     }
   }
 
+  // Straight to where calendars are added and removed.
+  function manageCalendars() {
+    openCalendar()
+    calendarAdding = true
+  }
+
+  // A link that worked closes the pane; one that did not keeps it open
+  // (or opens it again) with the link back in the field to put right.
+  Connections {
+    target: calendarSource
+    function onLastResultChanged() {
+      var result = calendarSource.lastResult
+      if (!result) return
+      // Done typing once it has worked.
+      if (result.ok) root.fieldFocused = false
+      if (root.view === "calendar-expanded") root.calendarAdding = !result.ok
+    }
+  }
+
   // Calendar links can also live in this plugin's shell.json entry
   // ("calendars"); the settings watcher picks the change up.
   function editCalendars(op, link) {
@@ -970,13 +1018,10 @@ Item {
     saveSettings({ calendars: list })
   }
 
-  function addCalendar(link) {
-    var l = String(link || "").trim()
-    if (!l) return
-    // Saved in the island's own file; the result (event count, or what went
-    // wrong) is reported once the new link has actually been fetched.
-    calendarSource.add(l)
-  }
+  // Kept in the island's own file once it has been fetched and found to be
+  // a calendar; the result (event count, or what is wrong) is reported
+  // then. False for something that is not a link at all.
+  function addCalendar(link) { return calendarSource.add(link) }
 
   function removeCalendar(link) { calendarSource.remove(link) }
 
@@ -988,13 +1033,8 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         var link = String(text || "").trim().split(/\s+/)[0] || ""
-        if (/^(https?|webcal):\/\//i.test(link) || /\.ics$/i.test(link)) {
-          root.addCalendar(link)
-          root.calendarAdding = false
-        } else {
-          root.showHud({ key: "calendar", layout: "label", label: "No calendar link copied", icon: "󰃭",
-                         valueText: "", color: root.orangeColor, duration: 2200 })
-        }
+        if (link === "") calendarSource.fail("", "There is nothing on the clipboard to paste.", "Nothing copied", "")
+        else root.addCalendar(link)
       }
     }
   }
@@ -1652,7 +1692,10 @@ Item {
     function activities(): string { return JSON.stringify(activitySource.list()) }
     function refreshCalendar(): string { calendarSource.refresh(); return "ok" }
     function calendar(): string { root.openCalendar(); return "ok" }
-    function addCalendar(link: string): string { root.addCalendar(link); return "ok" }
+    function calendars(): string { root.manageCalendars(); return "ok" }
+    function addCalendar(link: string): string {
+      return root.addCalendar(link) ? "ok" : (calendarSource.lastResult ? calendarSource.lastResult.text : "not a link")
+    }
     function removeCalendar(link: string): string { root.removeCalendar(link); return "ok" }
     function addCalendarFromClipboard(): string { root.addCalendarFromClipboard(); return "ok" }
     // Updates: check (only look), install (look, install what is newer and
@@ -1708,9 +1751,14 @@ Item {
         calendarTyping: root.calendarTyping,
         calendar: {
           sources: root.calendar.sources.length,
+          own: root.calendar.own.length,
+          broken: root.calendar.broken.length,
           status: root.calendar.sources.map(function(l) { return root.calendar.statusOf(l) || "pending" }),
           upcoming: root.calendar.events.length,
-          justAdded: root.calendar.justAdded !== ""
+          justAdded: root.calendar.justAdded !== "",
+          adding: root.calendarAdding,
+          result: root.calendar.lastResult ? { ok: root.calendar.lastResult.ok, text: root.calendar.lastResult.text } : null,
+          offered: root.calendar.failedLink !== ""
         },
         notifications: {
           serving: root.notificationsReady,
@@ -1779,9 +1827,9 @@ Item {
 
     WlrLayershell.namespace: "dynamic-island"
     WlrLayershell.layer: root.setting("layer", "top") === "overlay" ? WlrLayer.Overlay : WlrLayer.Top
-    // Keyboard only while the calendar's link field is up (typing and
-    // Ctrl+V go straight in; Esc hands it back). Otherwise the island never
-    // takes focus from the app you're in.
+    // Keyboard only while a text field of the island's is in use (typing
+    // and Ctrl+V go straight in; Esc hands it back). Otherwise the island
+    // never takes focus from the app you're in.
     WlrLayershell.keyboardFocus: root.calendarTyping ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: root.reserveSpace ? ExclusionMode.Normal : ExclusionMode.Ignore
     exclusiveZone: root.reserveSpace ? root.s(root.thin ? Model.thinHeight(root.thickness) : 32) + root.topMargin : 0
@@ -1790,7 +1838,10 @@ Item {
     Shortcut {
       sequence: "Escape"
       enabled: root.calendarTyping
-      onActivated: root.calendarAdding = false
+      onActivated: {
+        root.fieldFocused = false
+        if (root.view === "calendar-expanded") root.calendarAdding = false
+      }
     }
 
     mask: Region {
