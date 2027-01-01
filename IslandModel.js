@@ -247,7 +247,7 @@ function icsUnescape(v) {
 var weekdayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
 
 function occurrence(ev, start, duration) {
-  return { title: ev.title, start: start, end: start + duration, allDay: ev.allDay, url: ev.url, location: ev.location, free: ev.free === true }
+  return { title: ev.title, start: start, end: start + duration, allDay: ev.allDay, url: ev.url, location: ev.location, free: ev.free === true, source: ev.source }
 }
 
 // The link worth opening for an event: its URL, else the first meeting link
@@ -321,9 +321,16 @@ function parseIcs(text, from, to, includeAllDay) {
   var lines = String(text || "").replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/)
   var events = []
   var ev = null
+  // Which fetched source the lines belong to: each is announced before its
+  // contents (see sourceMark). -1 for text that came with no announcement.
+  var source = -1
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i]
-    if (line === "BEGIN:VEVENT") { ev = { title: "", start: 0, end: 0, allDay: false, rrule: "", exdates: [], cancelled: false, url: "", location: "", description: "" }; continue }
+    if (line.charCodeAt(0) === 64) {
+      var mark = sourceMark.exec(line)
+      if (mark) { source = +mark[1]; ev = null; continue }
+    }
+    if (line === "BEGIN:VEVENT") { ev = { title: "", start: 0, end: 0, allDay: false, rrule: "", exdates: [], cancelled: false, url: "", location: "", description: "", source: source }; continue }
     if (line === "END:VEVENT") {
       if (ev && ev.start && !ev.cancelled) {
         if (!ev.end) ev.end = ev.start + (ev.allDay ? 86400000 : 3600000)
@@ -351,8 +358,62 @@ function parseIcs(text, from, to, includeAllDay) {
     // Shown as free in its calendar: on the day, but it books no time.
     else if (name === "TRANSP") ev.free = value.trim().toUpperCase() === "TRANSPARENT"
   }
-  return events.filter(function(e) { return includeAllDay || !e.allDay })
-    .sort(function(a, b) { return a.start - b.start })
+  return onceAcrossCalendars(events.filter(function(e) { return includeAllDay || !e.allDay })
+    .sort(function(a, b) { return a.start - b.start }))
+}
+
+// ------------------------------------------------------- several calendars
+// The fetch writes one of these before each source's contents:
+// "@@ISLAND-SOURCE <index> <how it went>".
+var sourceMark = /^@@ISLAND-SOURCE (\d+) /
+
+// The same meeting in two of the calendars (an invitation kept in both the
+// work and the personal one) is shown once, as the first calendar's. Twice
+// in one calendar is that calendar's business.
+function onceAcrossCalendars(events) {
+  function keyOf(e) { return e.start + "|" + e.end + "|" + (e.allDay ? 1 : 0) + "|" + e.title }
+  // Whose it is does not depend on the order the events happen to be in.
+  var first = {}
+  var i
+  for (i = 0; i < events.length; i++) {
+    var key = keyOf(events[i])
+    if (!first.hasOwnProperty(key) || events[i].source < first[key]) first[key] = events[i].source
+  }
+  return events.filter(function(e) { return first[keyOf(e)] === e.source })
+}
+
+// What each fetched source calls itself (X-WR-CALNAME), by its index:
+// two Google calendars have links that look the same, so the name is what
+// tells them apart. A source that gives none is not in the map.
+function calendarNames(text) {
+  var out = {}
+  var source = -1
+  var re = /^(?:@@ISLAND-SOURCE (\d+) [^\r\n]*|X-WR-CALNAME[^:\r\n]*:([^\r\n]*))\r?$/gm
+  var body = String(text || "")
+  var m
+  while ((m = re.exec(body)) !== null) {
+    if (m[1] !== undefined) { source = +m[1]; continue }
+    if (source < 0 || out[source] !== undefined) continue
+    var name = plainLine(icsUnescape(m[2])).substring(0, 48).trim()
+    if (name) out[source] = name
+  }
+  return out
+}
+
+// The tint of a calendar's events, by where it stands among the user's
+// own: the first keeps the accent, so one calendar looks as it always did.
+var calendarTints = ["accent", "green", "magenta", "cyan", "orange"]
+function calendarTint(place) {
+  var n = Math.floor(Number(place))
+  return n >= 0 ? calendarTints[n % calendarTints.length] : ""
+}
+// An event's tint. `place` is its calendar's among the user's own (-1 for
+// none of them), `holiday` whether it comes from the holiday calendar.
+// One whose calendar is not known keeps the old rule: orange for a whole
+// day, the accent for the rest.
+function eventTint(ev, place, holiday) {
+  if (holiday === true) return "orange"
+  return calendarTint(place) || (ev && ev.allDay ? "orange" : "accent")
 }
 
 function dayKey(time) {
@@ -415,6 +476,41 @@ function bookedMs(events, dayStart) {
 function dayLoad(events, dayStart) {
   return Math.max(0, Math.min(1, bookedMs(events, dayStart) / (workdayHours * 3600000)))
 }
+// ----------------------------------------------------------------- the week
+// The days from `start` on, each with what it holds, as rows to lay out one
+// under another: a day's heading, then its events. `byDay` is the map from
+// eventsByDay, `start` any moment of the first day, `today` any moment of
+// today.
+//   -> [{ kind: "day", time (its midnight), offset (days from today),
+//         count, booked (ms) } | { kind: "event", time, event }]
+var agendaDays = 7
+function agendaRows(byDay, start, today, days) {
+  var first = new Date(Number(start))
+  var t = new Date(Number(today))
+  if (isNaN(first.getTime()) || isNaN(t.getTime())) return []
+  var n = Math.max(1, Math.min(31, Math.floor(Number(days) || agendaDays)))
+  var todayStart = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime()
+  var map = byDay || {}
+  var rows = []
+  for (var i = 0; i < n; i++) {
+    // By the calendar, not by 24 hours: a day the clocks change is still one day.
+    var time = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i).getTime()
+    var list = map[dayKey(time)] || []
+    rows.push({ kind: "day", time: time, offset: Math.round((time - todayStart) / 86400000),
+                count: list.length, booked: bookedMs(list, time) })
+    for (var k = 0; k < list.length; k++) rows.push({ kind: "event", time: time, event: list[k] })
+  }
+  return rows
+}
+// Where a day's heading is among the rows (-1: not there).
+function agendaDayIndex(rows, time) {
+  var list = Array.isArray(rows) ? rows : []
+  var key = dayKey(Number(time))
+  for (var i = 0; i < list.length; i++)
+    if (list[i].kind === "day" && dayKey(list[i].time) === key) return i
+  return -1
+}
+
 // How dark that makes the day in the month: nothing for a free day, a first
 // step for anything at all, then deeper with every hour. A light body takes
 // less, so its dark numerals stay readable.
@@ -1720,6 +1816,56 @@ function sideCalendarHeight(layout, weeks) {
   if (!layout || !layout.calendar) return 0
   var h = sideMonthBase + Math.max(4, Math.min(6, Number(weeks) || 6)) * sideWeek
   return layout.agenda >= 0 ? h + sideDayHead + layout.agenda * sideEventRow : h
+}
+
+// ------------------------------------------------- the month turned over
+// Turned over, the month is a strip of the seven days to come, at the top
+// of the panel, with what they hold laid out under it.
+var sideWeekCard = 92      // the strip: its title line and the seven days
+var agendaDayRow = 26      // a day's heading among the rows
+
+// How much room lies between the reminders above and the clock below while
+// the month leaves its place: all of the month's (with a gap either side
+// where there is a neighbour) at 0, one gap between the two neighbours at 1.
+function sideSlot(slide, month, gap, above, below) {
+  var s = Math.max(0, Math.min(1, Number(slide) || 0))
+  var g = Math.max(0, Number(gap) || 0)
+  var a = above === true ? 1 : 0
+  var b = below === true ? 1 : 0
+  var m = Math.max(0, Number(month) || 0)
+  // No month to leave: just the gap between the two, if both are there.
+  if (m === 0) return g * a * b
+  var closed = m + g * (a + b)
+  return closed + (g * a * b - closed) * s
+}
+
+// A flat thing turned about a horizontal line through it, seen from in
+// front: the sixteen numbers of the matrix, row by row. `oy` is how far
+// down the thing the line is, `ox` where the eye is across it, `distance`
+// how far away the eye is (the nearer, the stronger the effect). With a
+// positive angle what is below the line comes toward the eye, and what is
+// above goes away. Nothing moves on the line itself, and a thing at 0 is
+// left exactly as it was.
+function tiltMatrix(angle, ox, oy, distance) {
+  var a = (Number(angle) || 0) * Math.PI / 180
+  var x = Number(ox) || 0
+  var y = Number(oy) || 0
+  var d = Math.max(1, Number(distance) || 1000)
+  var c = Math.cos(a)
+  var k = -Math.sin(a) / d
+  if (Math.abs(a) < 1e-9) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  return [
+    1, x * k, 0, -x * k * y,
+    0, c + y * k, 0, y - c * y - k * y * y,
+    0, 0, 1, 0,
+    0, k, 0, 1 - k * y
+  ]
+}
+// Where that matrix puts a point of the thing: [x, y].
+function tiltPoint(matrix, px, py) {
+  var m = matrix
+  var w = m[13] * py + m[15]
+  return [(m[0] * px + m[1] * py + m[3]) / w, (m[5] * py + m[7]) / w]
 }
 
 // A seven-segment digit, for the retro face. Segments are lettered the

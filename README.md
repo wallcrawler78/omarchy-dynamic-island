@@ -129,6 +129,17 @@ Top to bottom it holds:
   hours. Click a day to see what it holds and how long that comes to
   (`5 hr 30 min booked`), an event to open its link, the month's name to
   come back to today.
+* **The week to come**: the 󰨳 button beside the month's name turns the
+  month over. It goes to the top of the panel as a strip of seven days,
+  from the day you had picked, and lays their events out behind it as it
+  goes, where the notifications were: a heading for each day with how much
+  of it is booked (or that it is free), and its events under it, each in
+  its calendar's color. Click a day in the strip to bring it to the top of
+  the list, an event to open its link, and the 󰸗 button to turn the month
+  back over: it takes the rows up again on its way home. A notification
+  that arrives while the week is up and the pointer is elsewhere brings
+  the notifications back by itself; the count beside **Notifications**
+  stays in view either way.
 * **The clock** at the foot, in one of four faces. Click it to move on to the
   next, or hover it and pick from the dots:
   * **Modern**: the time set large and light, with a hairline that fills as
@@ -429,19 +440,26 @@ Open it by clicking the island when nothing is playing and then the date
 ![The calendar: a month view with event dots and the selected day's meetings](assets/calendar.webp)
 
 It shows the month with today highlighted and a dot on every day that has
-something on it; click a day to see its events, and click an event to open
-its meeting link (Meet, Zoom, Teams). Press **+** to paste a calendar link;
-each added calendar has an × to remove it. The same list is on the
-**Calendar** page of the settings panel, and behind the **+** above the
-month in the side panel.
+something on it; click a day to see its events and, under them, those of
+the six days after it, and click an event to open its meeting link (Meet,
+Zoom, Teams). Press **+** to paste a calendar link; each added calendar has
+an × to remove it. The same list is on the **Calendar** page of the
+settings panel, and behind the **+** above the month in the side panel.
+
+**Add as many calendars as you like** (work, personal, a shared family
+one): paste each one's link in turn, and their events are shown together.
+Each calendar is listed by the name it gives itself and has a color, which
+its events carry wherever they appear. A meeting that is in two of your
+calendars (an invitation kept in both) is shown once.
 
 A link is tried before it is kept (in
 `~/.config/omarchy/dynamic-island/calendars.json`). One that is not a
 calendar, is refused or cannot be reached stays in the field with what was
 wrong, to be put right or replaced, and nothing is saved. If a calendar that
-used to work stops, it stays listed with the reason, the **+** turns into a
-warning, and the side panel says a calendar link isn't working: click it to
-get to the list. Scripts can do the same with
+used to work stops, it stays listed with the reason and the **+** turns
+into a warning: click it to get to the list. A day with nothing on it says
+"Nothing scheduled" as long as one of your calendars works; only when none
+of them does is an empty day put down to the link. Scripts can do the same with
 `omarchy-shell dynamic-island addCalendar <link>` / `removeCalendar <link>`,
 and `omarchy-shell dynamic-island calendars` opens the list.
 
@@ -540,6 +558,7 @@ omarchy-shell dynamic-island reserveSpace toggle   # on | off | toggle: windows 
 omarchy-shell dynamic-island position right        # left | center | right | 0-100: slide it along the top
 omarchy-shell dynamic-island settings      # open the settings panel
 omarchy-shell dynamic-island side toggle   # toggle | open | hide | close: the side panel (toggle: out or tucked at the edge)
+omarchy-shell dynamic-island week toggle   # open | close | toggle: the side panel's month turned over for the seven days to come
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island update install        # check | install | restart | status: look for a newer version, install it, finish with a shell restart
 omarchy-shell dynamic-island mail check            # check | status: look for important mail now; says where it stands
@@ -620,7 +639,9 @@ Files:
 * `SlideHandler.qml`: the drag that slides the island along the top
 * `SideDock.qml`: the side panel's own layer on the right edge of the screen;
   `views/SidePanel.qml` is what it holds, with `SideMedia.qml`,
-  `SideReminders.qml`, `SideCalendar.qml`, `Minefield.qml` and the clock faces (`ClockModern`,
+  `SideReminders.qml`, `SideCalendar.qml` (the month) with `SideWeek.qml` (its other side)
+  and `SideAgenda.qml` (the days' events it lays out; `EventRow.qml` is one of them),
+  `Minefield.qml` and the clock faces (`ClockModern`,
   `ClockAnalog`, `ClockRetro` with `SevenSegment`, `ClockFlip` with
   `FlipCard`)
 * `views/Dust.qml`: a cleared notification turning to dust (a canvas fed a

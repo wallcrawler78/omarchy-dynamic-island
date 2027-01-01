@@ -29,6 +29,9 @@ Item {
   // A tall place to be in (the side panel): the empty state sits in the
   // middle of it.
   property bool roomy: false
+  // How far the list has given way to something shown in its place (the
+  // side panel's week): 0 there, 1 gone. The header stays.
+  property real veil: 0
   property double now: Date.now()
   // The notification whose row is asking how long to mute its app.
   property int muteKey: -1
@@ -316,7 +319,9 @@ Item {
   Loader {
     id: fieldLoader
     active: view.roomy && island.sideGame
-    visible: view.count === 0
+    visible: view.count === 0 && view.veil < 1
+    opacity: 1 - view.veil
+    enabled: view.veil < 0.5
     x: list.x
     y: list.y
     width: list.width
@@ -329,7 +334,8 @@ Item {
   }
 
   Column {
-    visible: view.count === 0 && !view.gameOn
+    visible: view.count === 0 && !view.gameOn && view.veil < 1
+    opacity: 1 - view.veil
     anchors.horizontalCenter: parent.horizontalCenter
     y: view.roomy ? Math.round(list.y + (list.height - height) / 2) : header.y + header.height + island.s(12) + view.headRoom
     spacing: island.s(10)
@@ -358,7 +364,9 @@ Item {
   // ------------------------------------------------------------------ rows
   ListView {
     id: list
-    visible: view.count > 0
+    visible: view.count > 0 && view.veil < 1
+    opacity: 1 - view.veil
+    enabled: view.veil < 0.5
     x: view.pad
     y: header.y + header.height + island.s(8) + view.headRoom
     width: parent.width - view.pad * 2

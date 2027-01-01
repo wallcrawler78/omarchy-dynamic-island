@@ -6,9 +6,10 @@ import "../IslandModel.js" as Model
 // under days with something on, each day darker the more of its eight
 // working hours are booked, and under the grid what the picked day holds
 // (when the panel is tall enough to show it). Click an event to open its
-// link; the month's name brings you back to today. The + beside the arrows
-// goes to where calendars are added and removed, and turns into a warning
-// while one of them is not working.
+// link; the month's name brings you back to today. The week button turns
+// the month over to the seven days to come. The + beside the arrows goes
+// to where calendars are added and removed, and turns into a warning while
+// one of them is not working.
 Rectangle {
   id: cal
 
@@ -32,6 +33,10 @@ Rectangle {
   // one of them has a link that is no good.
   readonly property bool hasCalendars: source.own.length > 0
   readonly property bool hasBroken: source.broken.length > 0
+  // Not one of them works: then an empty day is the link's doing.
+  readonly property bool noneWorking: hasCalendars && source.broken.length >= source.own.length
+  // Turn the month over to the week to come.
+  signal weekRequested()
   // How long the picked day's events take, for the line that names it.
   readonly property string dayBooked: Model.bookedText(Model.bookedMs(dayEvents, selected))
   readonly property bool lightSurface: Model.isLightColor(String(island.surface))
@@ -40,6 +45,17 @@ Rectangle {
 
   radius: island.innerRadius
   color: Util.alpha(island.fg, 0.055)
+
+  // How solid it is behind its glass: 1 while it travels over other things.
+  property real backing: 0
+  Behavior on backing { NumberAnimation { duration: Style.duration(140) } }
+  Rectangle {
+    anchors.fill: parent
+    radius: parent.radius
+    color: island.surface
+    opacity: parent.backing
+    visible: opacity > 0.01
+  }
 
   function goToday() {
     var t = new Date()
@@ -55,10 +71,6 @@ Rectangle {
     var d = new Date(year, monthIndex + delta, 1)
     year = d.getFullYear()
     monthIndex = d.getMonth()
-  }
-
-  function timeText(t) {
-    return Qt.formatDateTime(new Date(t), island.clockFormat.indexOf("AP") !== -1 ? "h:mm AP" : "HH:mm")
   }
 
   // ---------------------------------------------------------------- header
@@ -96,6 +108,16 @@ Rectangle {
     Row {
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
+
+      // The seven days to come, laid out: the month turns over for them.
+      IconButton {
+        implicitWidth: island.s(24)
+        glyph: "󰨳"
+        glyphSize: island.f(13)
+        color: island.fg
+        fontFamily: island.fontFamily
+        onClicked: cal.weekRequested()
+      }
 
       // Always there, whatever the day below has room for.
       IconButton {
@@ -289,84 +311,27 @@ Rectangle {
       Repeater {
         model: day.shown
 
-        Rectangle {
-          id: eventRow
+        EventRow {
           required property var modelData
-          readonly property bool past: !modelData.allDay && modelData.end < cal.now.getTime()
           width: parent.width
           height: island.s(Model.sideEventRow - 4)
-          radius: island.innerRadius * 0.6
-          color: Util.alpha(island.fg, eventMouse.containsMouse && modelData.url ? 0.1 : 0.045)
-          opacity: past ? 0.5 : 1
-
-          Rectangle {
-            x: island.s(6)
-            anchors.verticalCenter: parent.verticalCenter
-            width: island.s(3)
-            height: parent.height - island.s(12)
-            radius: width / 2
-            color: eventRow.modelData.allDay ? island.orangeColor : island.accentColor
-          }
-
-          Text {
-            id: when
-            x: island.s(16)
-            anchors.verticalCenter: parent.verticalCenter
-            text: eventRow.modelData.allDay ? "All day" : cal.timeText(eventRow.modelData.start)
-            textFormat: Text.PlainText
-            renderType: Text.NativeRendering
-            font.family: island.fontFamily
-            font.pixelSize: island.f(10)
-            font.features: { "tnum": 1 }
-            color: island.fgDim
-          }
-
-          Text {
-            anchors.left: when.right
-            anchors.leftMargin: island.s(8)
-            anchors.right: parent.right
-            anchors.rightMargin: island.s(eventRow.modelData.url ? 26 : 8)
-            anchors.verticalCenter: parent.verticalCenter
-            text: eventRow.modelData.title || "Busy"
-            textFormat: Text.PlainText
-            renderType: Text.NativeRendering
-            elide: Text.ElideRight
-            font.family: island.textFamily
-            font.pixelSize: island.f(12)
-            color: island.fg
-          }
-
-          Text {
-            visible: !!eventRow.modelData.url
-            anchors.right: parent.right
-            anchors.rightMargin: island.s(8)
-            anchors.verticalCenter: parent.verticalCenter
-            text: "󰌹"
-            textFormat: Text.PlainText
-            font.family: island.fontFamily
-            font.pixelSize: island.f(12)
-            color: island.accentColor
-          }
-
-          MouseArea {
-            id: eventMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: eventRow.modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: if (eventRow.modelData.url) island.openLink(eventRow.modelData.url)
-          }
+          island: cal.island
+          event: modelData
+          now: cal.now.getTime()
         }
       }
 
       // Nothing on, or more than fit: one line. It leads somewhere when
-      // there is somewhere to go: the full calendar for the rest of a busy
-      // day, the calendars themselves when there are none yet or one of
-      // them is not working.
+      // there is somewhere to go: the week, with the rest of a busy day;
+      // the calendars themselves when there are none yet, or none that
+      // works. A day that is merely free says so: with a calendar that
+      // works, an empty day is an empty day, whatever another link is
+      // doing (the button in the header is what says one is not working).
       Rectangle {
         id: more
-        readonly property string why: day.over ? "more" : (!cal.hasCalendars ? "add" : (cal.hasBroken ? "broken" : ""))
+        readonly property string why: day.over ? "more" : (!cal.hasCalendars ? "add" : (cal.noneWorking ? "broken" : ""))
         readonly property string say: why === "more" ? "+" + (cal.dayEvents.length - day.shown.length) + " more"
-          : (why === "add" ? "󰃭  Add a calendar" : (why === "broken" ? "󰀦  A calendar link isn't working" : "Nothing scheduled"))
+          : (why === "add" ? "󰃭  Add a calendar" : (why === "broken" ? "󰀦  Your calendar link isn't working" : "Nothing scheduled"))
         readonly property bool link: why !== ""
         visible: day.over || cal.dayEvents.length === 0
         width: parent.width
@@ -392,7 +357,7 @@ Rectangle {
           enabled: more.link
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: more.why === "more" ? island.openCalendar() : island.manageCalendars()
+          onClicked: more.why === "more" ? cal.weekRequested() : island.manageCalendars()
         }
       }
     }

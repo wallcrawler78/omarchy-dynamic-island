@@ -158,10 +158,36 @@ Item {
   // Every event (all-day ones too) in one month, grouped by day, for the
   // calendar view. Recomputed when the feeds are re-read.
   function month(year, monthIndex) {
+    return range(new Date(year, monthIndex, 1).getTime() - 7 * 86400000,
+                 new Date(year, monthIndex + 1, 1).getTime() + 14 * 86400000)
+  }
+  // The same for any stretch of days.
+  function range(from, to) {
     version
-    var from = new Date(year, monthIndex, 1).getTime() - 7 * 86400000
-    var to = new Date(year, monthIndex + 1, 1).getTime() + 14 * 86400000
     return Model.eventsByDay(Model.parseIcs(raw, from, to, true))
+  }
+
+  // ---- several calendars: every one the user adds is read, and their
+  // events are shown together. What tells them apart is the name each feed
+  // gives itself and a tint, by where the calendar stands in the list.
+  // The links `raw` was fetched from, in its order: an event's `source` is
+  // an index into these.
+  property var rawSources: []
+  // link -> the feed's own name, for those that give one.
+  property var names: ({})
+  function nameOf(link) {
+    var l = String(link || "")
+    return names[l] || Model.calendarLabel(l)
+  }
+  // The tint of a calendar's events ("accent", "green", ...; see the model).
+  function tintOfLink(link) {
+    var l = String(link || "")
+    return l === holidayLink ? "orange" : Model.calendarTint(own.indexOf(l))
+  }
+  function tintOf(ev) {
+    var link = ev && ev.source >= 0 ? rawSources[ev.source] : undefined
+    if (link === undefined) return Model.eventTint(ev, -1, false)
+    return Model.eventTint(ev, own.indexOf(link), link === holidayLink)
   }
 
   // The next event that has not ended yet.
@@ -262,6 +288,12 @@ Item {
           if (m && calendar.fetchedSources[+m[1]] !== undefined) map[calendar.fetchedSources[+m[1]]] = m[2]
         }
         calendar.status = map
+        var found = Model.calendarNames(text)
+        var named = {}
+        for (var n in found)
+          if (calendar.fetchedSources[+n] !== undefined) named[calendar.fetchedSources[+n]] = found[n]
+        calendar.names = named
+        calendar.rawSources = calendar.fetchedSources
         calendar.raw = text
         calendar.events = Model.parseIcs(text, from, from + 8 * 86400000)
         calendar.now = Date.now()

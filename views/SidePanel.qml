@@ -7,6 +7,11 @@ import "../IslandModel.js" as Model
 // mode switch under their header, and what is playing under that), the
 // reminders still to come, the month, and the clock at the foot. The day's
 // events give way first when the panel is short, then the month.
+//
+// The month can be turned over for the week to come: it goes to the top of
+// the panel as a strip of seven days, and leaves their events laid out
+// behind it where the notifications were. Turned back, it takes them up
+// again on its way home.
 Item {
   id: panel
 
@@ -26,6 +31,80 @@ Item {
     media: island.hasMedia,
     reminders: island.reminders.length
   })
+
+  // ------------------------------------------------------------- the week
+  // `slide` is how far the month has gone up the panel (0: in its place),
+  // `turn` how far over it is (0: the month facing, 1: the week).
+  readonly property bool weekOpen: island.sideWeek && layout.calendar
+  property real slide: weekOpen ? 1 : 0
+  property real turn: weekOpen ? 1 : 0
+  // It pulls away, runs, and draws up: quick to answer, with the weight of
+  // something that is carrying a load.
+  Behavior on slide {
+    NumberAnimation {
+      duration: Style.duration(panel.weekOpen ? 720 : 580)
+      easing.type: Easing.Bezier
+      easing.bezierCurve: [0.3, 0.0, 0.15, 1.0, 1.0, 1.0]
+    }
+  }
+  Behavior on turn {
+    NumberAnimation { duration: Style.duration(panel.weekOpen ? 500 : 420); easing.type: Easing.InOutSine }
+  }
+  // The week is there to be seen, on its way or arrived.
+  readonly property bool weekLive: weekOpen || slide > 0.001
+  // The rows move only while the card does, and a little after it.
+  Timer { id: settle; interval: Style.duration(1150) + 60 }
+  // On its way the card passes over what is in the panel, so it is solid
+  // then; at rest it is the glass the other cards are.
+  readonly property real solid: settle.running ? 1 : 0
+  // The days it shows are the ones from the day picked when it turned.
+  property double weekStart: 0
+  onWeekOpenChanged: {
+    if (weekOpen) weekStart = month.selected
+    settle.restart()
+  }
+  onVisibleChanged: if (!visible) island.showWeek(false)
+
+  readonly property double todayStart: {
+    var d = clock.date
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  }
+  readonly property var weekDays: {
+    if (!weekLive || !(weekStart > 0)) return ({})
+    var d = new Date(weekStart)
+    return island.calendar.range(weekStart, new Date(d.getFullYear(), d.getMonth(), d.getDate() + Model.agendaDays).getTime())
+  }
+  // No calendar to read, or none that works: said once, above the days.
+  readonly property string weekNote: !month.hasCalendars ? "󰃭  Add a calendar"
+    : (month.noneWorking ? "󰀦  Your calendar link isn't working" : "")
+  readonly property var weekRows: {
+    if (!weekLive || !(weekStart > 0)) return []
+    var rows = Model.agendaRows(weekDays, weekStart, todayStart)
+    return weekNote !== "" ? [{ kind: "note" }].concat(rows) : rows
+  }
+
+  readonly property real monthH: island.s(Model.sideCalendarHeight(layout, month.weeks))
+  readonly property real weekH: island.s(Model.sideWeekCard)
+  // Where the list starts: under the modes, and under what is playing.
+  readonly property real topY: (media.visible ? media.y + media.height : modes.y + modes.height) + island.s(8)
+  // The foot of the month's own place, above the clock.
+  readonly property real restBottom: height - pad - (layout.clock ? clockCard.height + gap : 0)
+  // The line the card turns about, and its tail: what it has passed is laid.
+  readonly property real axisY: restBottom - monthH / 2 + (topY + weekH / 2 - restBottom + monthH / 2) * slide
+  readonly property real tail: restBottom + (topY + weekH - restBottom) * slide
+  readonly property real angle: 180 * turn
+  readonly property real eye: island.s(640)
+
+  // Something new while the week is up and nobody is at the panel: back to
+  // the notifications, so it is seen.
+  HoverHandler { id: over }
+  readonly property int waiting: island.inbox.length
+  property int waitingWas: 0
+  onWaitingChanged: {
+    if (waiting > waitingWas && island.sideWeek && !over.hovered) island.showWeek(false)
+    waitingWas = waiting
+  }
+  Component.onCompleted: waitingWas = waiting
 
   // A light, modern cut for the big numerals when the system has one.
   readonly property string numerals: {
@@ -59,6 +138,8 @@ Item {
     cogRoom: island.s(13 + 26 + 4 + 26 + 6)
     headRoom: modes.height + island.s(8) + (media.visible ? media.height + island.s(8) : 0)
     roomy: true
+    // The week takes the list's place while it is up.
+    veil: Math.min(1, panel.slide / 0.3)
   }
 
   // Away to the edge, and the settings.
@@ -124,12 +205,13 @@ Item {
     x: panel.pad
     y: parent.height - height - panel.pad
     width: parent.width - panel.pad * 2
-    spacing: panel.gap
 
     SideReminders {
       id: reminders
       // Open by its own height, so it grows in and draws back.
       visible: height > 1
+      // Out of the way while the month passes over it.
+      opacity: 1 - Math.sin(Math.PI * panel.slide)
       width: parent.width
       height: island.s(Model.sideRemindersHeight(panel.layout.reminders))
       island: panel.island
@@ -141,14 +223,13 @@ Item {
       }
     }
 
-    SideCalendar {
-      id: month
-      visible: panel.layout.calendar
+    // The month's place, and the gaps around it. The card itself is not
+    // in the column: it leaves for the top of the panel, and its place
+    // closes behind it.
+    Item {
       width: parent.width
-      height: island.s(Model.sideCalendarHeight(panel.layout, weeks))
-      island: panel.island
-      now: clock.date
-      agenda: panel.layout.agenda
+      height: Model.sideSlot(panel.slide, panel.layout.calendar ? panel.monthH : 0, panel.gap,
+                             reminders.visible, panel.layout.clock)
     }
 
     // The clock. A click moves on to the next face; the dots pick one.
@@ -257,6 +338,71 @@ Item {
           }
         }
       }
+    }
+  }
+
+  // ------------------------------------------------------- the days to come
+  SideAgenda {
+    id: agenda
+    visible: panel.weekLive
+    enabled: panel.weekOpen
+    x: panel.pad
+    y: panel.topY + panel.weekH + panel.gap
+    width: parent.width - panel.pad * 2
+    height: Math.max(0, panel.restBottom - (reminders.visible ? reminders.height + panel.gap : 0) - y)
+    island: panel.island
+    rows: panel.weekRows
+    now: clock.date.getTime()
+    tail: panel.tail
+    laying: panel.weekOpen
+    underway: settle.running
+    note: panel.weekNote
+    noteUrgent: month.noneWorking
+    blind: panel.weekNote !== ""
+    onNoteClicked: island.manageCalendars()
+  }
+
+  // ------------------------------------------------------- the month, and
+  // its other side. One card: the month faces until it is edge-on, the
+  // week from there.
+  SideCalendar {
+    id: month
+    // Hidden by its opacity while the other side faces, not by `visible`:
+    // the month goes back to today whenever it becomes visible, and that
+    // is for the panel opening, not for the card coming round again.
+    visible: panel.layout.calendar
+    opacity: panel.angle < 90 ? 1 : 0
+    enabled: panel.angle < 90
+    x: panel.pad
+    y: panel.axisY - height / 2
+    width: parent.width - panel.pad * 2
+    height: panel.monthH
+    island: panel.island
+    now: clock.date
+    agenda: panel.layout.agenda
+    backing: panel.solid
+    onWeekRequested: island.showWeek(true)
+    transform: Matrix4x4 {
+      matrix: Qt.matrix4x4(Model.tiltMatrix(panel.angle, month.width / 2, month.height / 2, panel.eye))
+    }
+  }
+
+  SideWeek {
+    id: weekCard
+    visible: panel.layout.calendar && panel.angle >= 90
+    x: panel.pad
+    y: panel.axisY - height / 2
+    width: parent.width - panel.pad * 2
+    height: panel.weekH
+    island: panel.island
+    now: clock.date
+    start: panel.weekStart
+    days: panel.weekDays
+    backing: panel.solid
+    onBack: island.showWeek(false)
+    onDayPicked: function(time) { agenda.showDay(time) }
+    transform: Matrix4x4 {
+      matrix: Qt.matrix4x4(Model.tiltMatrix(panel.angle - 180, weekCard.width / 2, weekCard.height / 2, panel.eye))
     }
   }
 

@@ -5,8 +5,9 @@ import "../IslandModel.js" as Model
 // The island's calendars, wherever they are managed: the + pane of the
 // calendar view and the Calendar page of Settings. A field for a calendar's
 // link with Paste beside it, how the last try went, the holiday calendar,
-// and the calendars already there, each with what is wrong with it (if
-// anything) and a way to remove it.
+// and the calendars already there (any number: their events are shown
+// together, each in its calendar's color), each with its name, what is
+// wrong with it (if anything) and a way to remove it.
 //
 // A link is only kept once it has been fetched and found to be a calendar.
 // One that fails stays in the field with the reason under it, to be put
@@ -142,7 +143,8 @@ Item {
             Text {
               anchors.fill: parent
               visible: input.text === ""
-              text: "Calendar link (.ics)"
+              // As many as you like: they are shown together.
+              text: pane.cal.own.length > 0 ? "Add another link (.ics)" : "Calendar link (.ics)"
               elide: Text.ElideRight
               textFormat: Text.PlainText
               renderType: Text.NativeRendering
@@ -239,7 +241,8 @@ Item {
           radius: pane.rowR
           color: Util.alpha(kind === "wrong" ? island.urgentColor : island.fg, kind === "wrong" ? 0.1 : 0.05)
 
-          // Working, not working, or not heard from.
+          // Its color, which its events carry too, once it is working;
+          // red while it is not, grey while it has not been heard from.
           Rectangle {
             id: dot
             x: island.s(11)
@@ -247,7 +250,7 @@ Item {
             width: island.s(6)
             height: width
             radius: width / 2
-            color: source.kind === "ok" ? island.greenColor
+            color: source.kind === "ok" ? island.calendarColor(source.modelData)
               : (source.kind === "wrong" ? island.urgentColor : Util.alpha(island.fg, 0.3))
           }
 
@@ -257,7 +260,9 @@ Item {
             anchors.right: problem.visible ? problem.left : remove.left
             anchors.rightMargin: island.s(6)
             anchors.verticalCenter: parent.verticalCenter
-            text: Model.calendarLabel(source.modelData)
+            // What the calendar calls itself, when it says; else where it
+            // is from (never the private part of its link).
+            text: pane.cal.nameOf(source.modelData)
             elide: Text.ElideMiddle
             textFormat: Text.PlainText
             renderType: Text.NativeRendering

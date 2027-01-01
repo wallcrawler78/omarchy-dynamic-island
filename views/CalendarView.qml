@@ -3,9 +3,10 @@ import qs.Commons
 import "../IslandModel.js" as Model
 
 // The calendar: a month on the left (today filled, the selected day ringed,
-// a dot under days with events) and the selected day's events on the right.
-// Click an event to open its meeting link. The + button (or the empty
-// state) opens the pane where calendars are added and removed.
+// a dot under days with events) and, on the right, the selected day's
+// events followed by those of the six days after it, each event in its
+// calendar's color. Click an event to open its meeting link. The + button
+// (or the empty state) opens the pane where calendars are added and removed.
 Item {
   id: view
 
@@ -22,6 +23,22 @@ Item {
   readonly property var days: cal.month(year, monthIndex)
   readonly property var dayEvents: days[Model.dayKey(selected)] || []
   readonly property bool hasCalendars: cal.sources.length > 0
+  // The day picked and the six after it, as rows. The first day is named
+  // above the list, so its heading is left out; when it holds nothing, a
+  // line says so.
+  readonly property var weekRows: {
+    var d = new Date(selected)
+    var to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + Model.agendaDays).getTime()
+    var rows = Model.agendaRows(cal.range(selected, to), selected, today.getTime())
+    var first = rows.shift()
+    if (first && first.count === 0) rows.unshift({ kind: "free" })
+    return rows
+  }
+  function dayText(row) {
+    if (row.offset === 0) return "Today"
+    if (row.offset === 1) return "Tomorrow"
+    return Qt.locale().toString(new Date(row.time), "dddd d")
+  }
 
   // Monday or Sunday first, whatever the locale says.
   readonly property int firstWeekday: Qt.locale().firstDayOfWeek % 7
@@ -247,7 +264,7 @@ Item {
       }
     }
 
-    // --- the day's events
+    // --- the day's events, then the six days after it
     ListView {
       visible: !view.adding
       y: sideHeader.height + island.s(6)
@@ -256,86 +273,139 @@ Item {
       clip: true
       spacing: island.s(4)
       boundsBehavior: Flickable.StopAtBounds
-      model: view.dayEvents
+      model: view.hasCalendars ? view.weekRows : []
 
-      delegate: Rectangle {
-        id: eventRow
+      delegate: Item {
+        id: slot
         required property var modelData
-        readonly property bool past: !modelData.allDay && modelData.end < Date.now()
+        readonly property bool heading: modelData.kind === "day"
+        readonly property bool free: modelData.kind === "free"
         width: ListView.view.width
-        height: island.s(40)
-        radius: island.s(12)
-        color: Util.alpha(island.fg, eventMouse.containsMouse && modelData.url ? 0.1 : 0.05)
-        opacity: past ? 0.5 : 1
+        height: island.s(heading ? 24 : (free ? 26 : 40))
 
-        Rectangle {
-          x: island.s(8)
-          anchors.verticalCenter: parent.verticalCenter
-          width: island.s(3)
-          height: parent.height - island.s(16)
-          radius: width / 2
-          color: eventRow.modelData.allDay ? island.orangeColor : island.accentColor
-        }
-
-        Column {
-          x: island.s(18)
-          anchors.verticalCenter: parent.verticalCenter
-          width: parent.width - x - island.s(26)
-          spacing: island.s(1)
-
-          Text {
-            width: parent.width
-            text: eventRow.modelData.title || "Busy"
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            renderType: Text.NativeRendering
-            font.family: island.textFamily
-            font.pixelSize: island.f(12)
-            font.weight: Font.DemiBold
-            color: island.fg
-          }
-
-          Text {
-            text: eventRow.modelData.allDay ? "All day"
-              : view.timeText(eventRow.modelData.start) + " – " + view.timeText(eventRow.modelData.end)
-            textFormat: Text.PlainText
-            renderType: Text.NativeRendering
-            font.family: island.textFamily
-            font.pixelSize: island.f(10)
-            color: island.fgDim
-          }
+        // A day after the one picked.
+        Text {
+          id: dayName
+          visible: slot.heading
+          x: island.s(2)
+          anchors.bottom: parent.bottom
+          anchors.bottomMargin: island.s(2)
+          text: slot.heading ? view.dayText(slot.modelData) : ""
+          textFormat: Text.PlainText
+          renderType: Text.NativeRendering
+          font.family: island.textFamily
+          font.pixelSize: island.f(11)
+          font.weight: Font.DemiBold
+          color: island.fgDim
         }
 
         Text {
-          visible: !!eventRow.modelData.url
+          readonly property string booked: slot.heading ? Model.bookedText(slot.modelData.booked) : ""
+          visible: slot.heading
           anchors.right: parent.right
-          anchors.rightMargin: island.s(10)
-          anchors.verticalCenter: parent.verticalCenter
-          text: "󰏌"
+          anchors.rightMargin: island.s(2)
+          anchors.baseline: dayName.baseline
+          text: !slot.heading ? "" : (slot.modelData.count === 0 ? "Free" : (booked !== "" ? booked + " booked" : ""))
           textFormat: Text.PlainText
           renderType: Text.NativeRendering
           font.family: island.fontFamily
-          font.pixelSize: island.f(12)
-          color: island.accentColor
+          font.pixelSize: island.f(10)
+          font.features: { "tnum": 1 }
+          color: Util.alpha(island.fg, 0.45)
         }
 
-        MouseArea {
-          id: eventMouse
+        // The day picked holds nothing.
+        Text {
+          visible: slot.free
+          x: island.s(2)
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Nothing scheduled"
+          textFormat: Text.PlainText
+          renderType: Text.NativeRendering
+          font.family: island.textFamily
+          font.pixelSize: island.f(12)
+          color: island.fgDim
+        }
+
+        Rectangle {
+          id: eventRow
+          readonly property var ev: slot.modelData.event || ({})
+          readonly property bool past: !ev.allDay && ev.end < Date.now()
+          visible: slot.modelData.kind === "event"
           anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: eventRow.modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor
-          onClicked: if (eventRow.modelData.url) island.openLink(eventRow.modelData.url)
+          radius: island.s(12)
+          color: Util.alpha(island.fg, eventMouse.containsMouse && ev.url ? 0.1 : 0.05)
+          opacity: past ? 0.5 : 1
+
+          Rectangle {
+            x: island.s(8)
+            anchors.verticalCenter: parent.verticalCenter
+            width: island.s(3)
+            height: parent.height - island.s(16)
+            radius: width / 2
+            color: island.eventColor(eventRow.ev)
+          }
+
+          Column {
+            x: island.s(18)
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - x - island.s(26)
+            spacing: island.s(1)
+
+            Text {
+              width: parent.width
+              text: eventRow.ev.title || "Busy"
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              renderType: Text.NativeRendering
+              font.family: island.textFamily
+              font.pixelSize: island.f(12)
+              font.weight: Font.DemiBold
+              color: island.fg
+            }
+
+            Text {
+              text: eventRow.ev.allDay ? "All day"
+                : view.timeText(eventRow.ev.start) + " – " + view.timeText(eventRow.ev.end)
+              textFormat: Text.PlainText
+              renderType: Text.NativeRendering
+              font.family: island.textFamily
+              font.pixelSize: island.f(10)
+              color: island.fgDim
+            }
+          }
+
+          Text {
+            visible: !!eventRow.ev.url
+            anchors.right: parent.right
+            anchors.rightMargin: island.s(10)
+            anchors.verticalCenter: parent.verticalCenter
+            text: "󰏌"
+            textFormat: Text.PlainText
+            renderType: Text.NativeRendering
+            font.family: island.fontFamily
+            font.pixelSize: island.f(12)
+            color: island.accentColor
+          }
+
+          MouseArea {
+            id: eventMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: eventRow.ev.url ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (eventRow.ev.url) island.openLink(eventRow.ev.url)
+          }
         }
       }
     }
 
     Text {
-      visible: !view.adding && view.dayEvents.length === 0
+      visible: !view.adding && !view.hasCalendars
       y: sideHeader.height + island.s(30)
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
       wrapMode: Text.WordWrap
-      text: view.hasCalendars ? "Nothing scheduled" : "No calendar added yet.\nTap + to add one."
+      text: "No calendar added yet.\nTap + to add one."
       textFormat: Text.PlainText
       renderType: Text.NativeRendering
       font.family: island.textFamily

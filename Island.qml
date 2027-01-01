@@ -1166,6 +1166,18 @@ Item {
     if (tone === "dim") return fgDim
     return ""
   }
+  // A calendar's color, from the theme's own where it has them. They have
+  // to differ from one another, so a theme without them gets plain ones
+  // rather than the accent five times.
+  function tintColor(tint) {
+    if (tint === "green") return themeColors.color2 || "#9ece6a"
+    if (tint === "magenta") return themeColors.color5 || "#bb9af7"
+    if (tint === "cyan") return themeColors.color6 || "#7dcfff"
+    if (tint === "orange") return themeColors.color3 || "#e0af68"
+    return accentColor
+  }
+  function eventColor(ev) { return tintColor(calendarSource.tintOf(ev)) }
+  function calendarColor(link) { return tintColor(calendarSource.tintOfLink(link)) }
 
   readonly property var idleItems: {
     var now = idleClock.date.getTime()
@@ -1319,6 +1331,12 @@ Item {
   readonly property bool sideTucked: setting("sideTucked", false) === true
   readonly property string sideState: Model.sideState(sideOpen, sideTucked)
   readonly property bool sideOut: sideState === "out"
+  // The side panel's month turned over for the week to come, its events
+  // laid out where the notifications were. Not kept: the panel opens on
+  // the notifications.
+  property bool sideWeek: false
+  function showWeek(on) { sideWeek = on === true && sideOut && sideCalendar }
+  onSideOutChanged: if (!sideOut) sideWeek = false
   readonly property bool sideEdge: setting("sideEdge", true) !== false
   readonly property int sideWidth: Model.sideWidth(setting("sideWidth", undefined))
   readonly property bool sidePush: setting("sidePush", true) !== false
@@ -1701,6 +1719,12 @@ Item {
     }
     function calendar(): string { root.openCalendar(); return "ok" }
     function calendars(): string { root.manageCalendars(); return "ok" }
+    // The week in the side panel: open, close, or (anything else) the
+    // other of the two. Says which it is now.
+    function week(action: string): string {
+      root.showWeek(action === "open" ? true : (action === "close" ? false : !root.sideWeek))
+      return root.sideWeek ? "open" : "closed"
+    }
     function addCalendar(link: string): string {
       return root.addCalendar(link) ? "ok" : (calendarSource.lastResult ? calendarSource.lastResult.text : "not a link")
     }
@@ -1727,7 +1751,7 @@ Item {
         side: { state: root.sideState, open: root.sideOpen, tucked: root.sideTucked, edge: root.sideEdge,
                 width: root.sideWidth, push: root.sidePush, clock: root.sideClock,
                 seconds: root.sideSeconds, calendar: root.sideCalendar, game: root.sideGame,
-                reminders: reminderSource.count,
+                reminders: reminderSource.count, week: root.sideWeek,
                 top: Math.round(sideDock.islandReach), shown: Math.round(sideDock.shown * 100) / 100 },
         style: root.notch ? "notch" : "island",
         opacity: Math.round(root.bodyAlpha * 100),
