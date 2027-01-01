@@ -1717,6 +1717,16 @@ Item {
       if (action === "check") return mailSource.check() ? "checking" : mailSource.phase
       return mailSource.phase
     }
+    // Another mailbox to watch, by its address and, where the address does
+    // not tell, its server ("mail.example.com" or "mail.example.com:1143").
+    // Its password is never given here: Settings asks for it, unless the
+    // keyring already holds it. removeMailbox forgets that password too.
+    function addMailbox(address: string, server: string): string {
+      return mailSource.add(address, server, "") || "ok"
+    }
+    function removeMailbox(address: string): string {
+      return mailSource.remove(address) ? "ok" : "no such mailbox"
+    }
     function calendar(): string { root.openCalendar(); return "ok" }
     function calendars(): string { root.manageCalendars(); return "ok" }
     // The week in the side panel: open, close, or (anything else) the
@@ -1782,7 +1792,10 @@ Item {
                    automatic: updateSource.automatic, says: updateSource.line.text },
         calendarTyping: root.calendarTyping,
         mail: { phase: root.mail.phase, unread: root.mail.unread, saved: root.mail.saved,
-                says: root.mail.line.text },
+                says: root.mail.line.text,
+                boxes: root.mail.rows.map(function(row) {
+                  return { mailbox: row.label, phase: row.phase, unread: row.unread, saved: row.saved }
+                }) },
         calendar: {
           sources: root.calendar.sources.length,
           own: root.calendar.own.length,

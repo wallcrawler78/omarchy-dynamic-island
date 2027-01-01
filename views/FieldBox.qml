@@ -22,6 +22,11 @@ Rectangle {
   signal committed(string text)
 
   function clear() { input.text = "" }
+  // Ready to type into without a click first (a form that was just opened).
+  function take() {
+    island.fieldFocused = true
+    input.forceActiveFocus()
+  }
 
   implicitWidth: island.s(230)
   implicitHeight: island.s(23)

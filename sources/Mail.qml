@@ -3,16 +3,16 @@ import Quickshell
 import Quickshell.Io
 import "../IslandModel.js" as Model
 
-// Important mail as notifications. Every few minutes the mailbox is asked
+// Important mail as notifications. Every few minutes each mailbox is asked
 // (read-only, over IMAP, by scripts/mail-check.py) which unread messages
 // are important: marked so by the provider, starred, or from the senders
 // listed in Settings. Each new one becomes an ordinary desktop notification
 // from "Mail", so Do Not Disturb, modes, muting and the inbox treat it like
 // any other; one read elsewhere is withdrawn again.
 //
-// The password is typed into Settings once and handed straight to the
-// system keyring (secret-tool). It is never written to a file, a setting
-// or a command line, and the island does not keep it.
+// There can be several mailboxes (work, personal): each is a MailBox with
+// its own password in the keyring, its own check and its own line in
+// Settings. This is what they share, and the sum of them.
 Item {
   id: mail
   visible: false
@@ -21,6 +21,8 @@ Item {
 
   readonly property var config: Model.mailConfig({
     mail: island.setting("mail", false),
+    mailAccounts: island.setting("mailAccounts", null),
+    // Where a single mailbox was kept before there could be several.
     mailUser: island.setting("mailUser", ""),
     mailHost: island.setting("mailHost", ""),
     mailPort: island.setting("mailPort", 993),
@@ -29,38 +31,52 @@ Item {
     mailStarred: island.setting("mailStarred", true),
     mailSenders: island.setting("mailSenders", [])
   })
-  readonly property string account: Model.mailAccount(config.user, config.host)
-  readonly property string request: Model.mailRequest(config)
-  readonly property string unsupported: Model.mailUnsupported(config.user, config.host)
-  readonly property bool ready: config.on && account !== "" && unsupported === ""
+  // The list itself. The settings are read again at every change to any
+  // of them; this only changes when a mailbox is added or removed, so a
+  // slider being dragged does not start every mailbox over.
+  readonly property string boxesText: JSON.stringify(config.boxes)
+  readonly property var boxes: JSON.parse(boxesText)
   readonly property string script: island.updates.dir + "/scripts/mail-check.py"
   readonly property string statePath: island.stateDir + "/mail.json"
 
-  // The last check: ok, or what stood in the way (see Model.mailLine).
-  property string status: ""
-  property string detail: ""
-  property bool gmail: false
-  property int unread: 0
-  property double checkedAt: 0
-  // Whether the keyring holds a password for this account.
-  property bool saved: false
-  property bool saving: false
-  property bool saveFailed: false
-  readonly property bool busy: checker.running
+  // One MailBox for each, in the order of the list.
+  property var rows: []
+  Instantiator {
+    model: mail.boxes
+    delegate: MailBox {
+      island: mail.island
+      hub: mail
+      account: modelData
+    }
+    onObjectAdded: function(index, object) {
+      var list = mail.rows.slice()
+      list.splice(index, 0, object)
+      mail.rows = list
+    }
+    onObjectRemoved: function(index, object) {
+      mail.rows = mail.rows.filter(function(row) { return row !== object })
+    }
+  }
 
-  readonly property string phase: !config.on ? "off"
-    : (account === "" ? "unset"
-    : (unsupported !== "" ? "unsupported"
-    : (checker.running ? "checking" : (status || "waiting"))))
   // Re-read every half minute so "checked 3 min ago" stays true.
   property double clock: Date.now()
-  readonly property var line: Model.mailLine(phase, {
-    unread: unread, at: checkedAt, now: clock, detail: detail, gmail: gmail, saved: saved, why: unsupported
-  })
+  readonly property var summary: {
+    var list = []
+    for (var i = 0; i < rows.length; i++) list.push(rows[i].info)
+    return Model.mailSummary(config.on, list, clock)
+  }
+  // off, unset, waiting, checking, ok, partial, or what is in the way.
+  readonly property string phase: summary.phase
+  readonly property int unread: summary.unread
+  readonly property var line: ({ text: summary.text, tone: summary.tone })
+  readonly property bool ready: config.on && rows.some(function(row) { return row.ready })
+  readonly property bool busy: rows.some(function(row) { return row.busy })
+  // Every mailbox has its password.
+  readonly property bool saved: rows.length > 0 && rows.every(function(row) { return row.saved })
 
-  // Which messages are already accounted for, per mailbox: { id: time }.
+  // ---------------------------------------------------- what is remembered
+  // Which messages each mailbox has already accounted for: { key: { id: time } }.
   property var known: ({})
-  property string knownAccount: ""
   property bool stateLoaded: false
 
   FileView {
@@ -68,66 +84,62 @@ Item {
     path: mail.statePath
     printErrors: false
     onLoaded: {
-      try {
-        var data = JSON.parse(text() || "{}")
-        if (data && typeof data.known === "object" && data.known && typeof data.account === "string") {
-          mail.known = data.known
-          mail.knownAccount = data.account
-        }
-      } catch (e) {}
+      mail.known = Model.mailKnown(text())
       mail.stateLoaded = true
     }
     onLoadFailed: mail.stateLoaded = true
   }
 
-  function saveState() {
-    stateFile.setText(JSON.stringify({ account: knownAccount, known: known }) + "\n")
+  function knows(key) { return Object.prototype.hasOwnProperty.call(known, key) }
+  function knownOf(key) { return knows(key) ? known[key] : ({}) }
+  function keepKnown(key, value) {
+    var next = {}
+    for (var k in known) next[k] = known[k]
+    next[key] = value
+    known = next
+    stateFile.setText(Model.mailKnownText(known, boxes))
   }
 
-  Component.onCompleted: {
-    // An island rebuilt while the shell goes on picks up where it was.
-    var last = Model.mailLast
-    if (last && last.account === account) {
-      status = last.status
-      detail = last.detail
-      gmail = last.gmail
-      unread = last.unread
-      checkedAt = last.at
-    }
-    probe.restart()
+  onStateLoadedChanged: checkAllDue()
+  function checkAllDue() {
+    for (var i = 0; i < rows.length; i++) rows[i].checkIfDue()
   }
 
-  // ------------------------------------------------------------ keyring
-  onAccountChanged: { saved = false; saveFailed = false; probe.restart() }
-
-  // Is there a password for this account? Asked a moment after the account
-  // settles, and only answers yes or no: the password itself goes nowhere.
   Timer {
-    id: probe
-    interval: 500
-    onTriggered: if (mail.account !== "" && !lookup.running) lookup.running = true
+    interval: 30000
+    repeat: true
+    running: mail.config.on
+    onTriggered: {
+      mail.clock = Date.now()
+      mail.checkAllDue()
+    }
   }
 
+  // "Check now": every mailbox that can be asked.
+  function check() {
+    var any = false
+    for (var i = 0; i < rows.length; i++) if (rows[i].check()) any = true
+    return any
+  }
+
+  // ------------------------------------------------------ adding, removing
+  property bool adding: false
+  // What was wrong with the last try to add one, for the form to say.
+  property string addProblem: ""
+  // One was added: the form can be emptied.
+  signal kept(string key)
+
+  // The new mailbox's password goes to the keyring first (on secret-tool's
+  // standard input, the only place it is ever sent), and the mailbox joins
+  // the list once it is there.
   Process {
-    id: lookup
+    id: adder
+    property string secret: ""
+    property var pending: null
     command: ["sh", "-c",
       'command -v secret-tool >/dev/null 2>&1 || exit 3; ' +
-      'secret-tool lookup service "$1" account "$2" >/dev/null 2>&1',
-      "sh", Model.mailService, mail.account]
-    onExited: function(code) {
-      mail.saved = code === 0
-      if (code === 3 && mail.config.on) mail.status = "nokeyring"
-      if (mail.saved && mail.ready) mail.checkIfDue()
-    }
-  }
-
-  // The password goes to secret-tool on its standard input, the only
-  // place it is ever sent.
-  Process {
-    id: keeper
-    property string secret: ""
-    command: ["secret-tool", "store", "--label=Dynamic Island mail (" + mail.config.user + ")",
-              "service", Model.mailService, "account", mail.account]
+      'exec secret-tool store "--label=$1" service "$2" account "$3"',
+      "sh", "Dynamic Island mail (" + Model.mailLabel(pending) + ")", Model.mailService, pending ? pending.key : ""]
     onStarted: {
       if (stdinEnabled) {
         write(secret)
@@ -137,184 +149,78 @@ Item {
     }
     onExited: function(code) {
       secret = ""
-      mail.saving = false
-      mail.saveFailed = code !== 0
-      mail.saved = code === 0
-      if (code === 0) {
-        mail.status = ""
-        mail.check()
+      mail.adding = false
+      var box = pending
+      pending = null
+      if (code === 0 && box) {
+        Model.noteMailKept(box.key, true)
+        mail.keep(box)
+      } else {
+        mail.addProblem = code === 3 ? Model.mailLine("nokeyring").text
+                                     : "The keyring did not take the password. Is it unlocked?"
       }
     }
   }
 
-  function savePassword(text) {
-    var secret = String(text || "").trim()
-    if (secret === "" || account === "" || keeper.running) return false
-    saving = true
-    saveFailed = false
-    keeper.secret = secret
-    keeper.stdinEnabled = true
-    keeper.running = true
+  // Adds a mailbox from what was typed. Answers "" when it is on its way,
+  // or what is wrong with it. Without a password it is added as it is, and
+  // asks for one in its own row (unless the keyring already has it).
+  function add(address, server, secret) {
+    if (adding) return "One is being added"
+    var entry = Model.mailEntry(address, server, boxes)
+    addProblem = entry.why
+    if (!entry.box) return entry.why || "Nothing to add"
+    var password = String(secret || "").trim()
+    if (password === "") {
+      keep(entry.box)
+      return ""
+    }
+    adding = true
+    adder.pending = entry.box
+    adder.secret = password
+    adder.stdinEnabled = true
+    adder.running = true
+    return ""
+  }
+
+  function keep(box) {
+    saveBoxes(boxes.concat([box]))
+    // Adding a mailbox is asking for its mail.
+    if (!config.on) island.changeSetting("mail", true)
+    kept(box.key)
+  }
+
+  // The list as the settings keep it. The one mailbox of before there was
+  // a list is in it by now, so where it used to be kept is emptied: an
+  // empty list then means no mailbox, not that one again.
+  function saveBoxes(list) {
+    island.changeSetting("mailAccounts", Model.mailBoxesSaved(list))
+    if (String(island.setting("mailUser", "")) !== "") island.changeSetting("mailUser", "")
+    if (String(island.setting("mailHost", "")) !== "") island.changeSetting("mailHost", "")
+  }
+
+  // Takes a mailbox off the list, by its key, its address or its label,
+  // and with it its password, what was remembered of it and the
+  // notifications still out for it.
+  function remove(which) {
+    var name = String(which || "").trim()
+    var gone = null
+    for (var i = 0; i < boxes.length && !gone; i++)
+      if (boxes[i].key === name || boxes[i].user === name || Model.mailLabel(boxes[i]) === name) gone = boxes[i]
+    if (!gone) return false
+    var rest = boxes.filter(function(box) { return box.key !== gone.key })
+    saveBoxes(rest)
+    Quickshell.execDetached(["secret-tool", "clear", "service", Model.mailService, "account", gone.key])
+    var notes = Model.takeMailNotes(gone.key)
+    for (var j = 0; j < notes.length; j++) withdraw(notes[j])
+    Model.mailForgotten(gone.key)
+    if (knows(gone.key)) {
+      var next = {}
+      for (var k in known) if (k !== gone.key) next[k] = known[k]
+      known = next
+      stateFile.setText(Model.mailKnownText(known, rest))
+    }
     return true
-  }
-
-  Process {
-    id: forgetter
-    command: ["secret-tool", "clear", "service", Model.mailService, "account", mail.account]
-    onExited: {
-      mail.saved = false
-      mail.status = ""
-      mail.unread = 0
-      probe.restart()
-    }
-  }
-
-  function forgetPassword() {
-    if (account !== "" && !forgetter.running) forgetter.running = true
-  }
-
-  // -------------------------------------------------------------- check
-  Process {
-    id: checker
-    property string input: ""
-    property string asked: ""
-    property string askedAccount: ""
-    command: ["python3", "-I", mail.script]
-    onStarted: {
-      if (stdinEnabled) {
-        write(input)
-        stdinEnabled = false
-      }
-    }
-    stdout: StdioCollector {
-      onStreamFinished: mail.apply(text, checker.asked, checker.askedAccount)
-    }
-  }
-
-  // A check that never reports (no python, a hung keyring prompt).
-  Timer {
-    interval: 90000
-    running: checker.running
-    onTriggered: {
-      checker.running = false
-      mail.status = "error"
-    }
-  }
-
-  function check() {
-    if (!ready || !stateLoaded || checker.running) return false
-    checker.input = request
-    checker.asked = request
-    checker.askedAccount = account
-    checker.stdinEnabled = true
-    checker.running = true
-    return true
-  }
-
-  // On its own it does not knock again on a door that said no: a refused
-  // sign-in waits for a new password or for "Check now".
-  function checkIfDue() {
-    if (!ready || !stateLoaded || !saved || status === "auth") return
-    if (Model.mailDue(Date.now(), config.every, request)) check()
-  }
-
-  Timer {
-    interval: 30000
-    repeat: true
-    running: mail.config.on
-    onTriggered: {
-      mail.clock = Date.now()
-      mail.checkIfDue()
-    }
-  }
-
-  onStateLoadedChanged: checkIfDue()
-  // A change to what is asked is asked about soon, not at the next turn.
-  onRequestChanged: recheck.restart()
-  onReadyChanged: recheck.restart()
-  Timer { id: recheck; interval: 1500; onTriggered: mail.checkIfDue() }
-
-  function apply(text, asked, askedAccount) {
-    var result = Model.parseMailResult(text)
-    var now = Date.now()
-    clock = now
-    checkedAt = now
-    // Settings changed while it was away: this answers another question.
-    if (askedAccount !== account) return
-    if (!result) {
-      status = "error"
-      remember(asked)
-      return
-    }
-    status = result.state
-    detail = result.detail
-    if (result.state === "nopassword") saved = false
-    if (result.state !== "ok") {
-      remember(asked)
-      return
-    }
-    gmail = result.gmail
-    unread = result.unread
-    var first = knownAccount !== account
-    var step = Model.mailStep(first ? {} : known, result, first, 4)
-    known = step.known
-    knownAccount = account
-    saveState()
-    remember(asked)
-
-    for (var i = 0; i < step.gone.length; i++) withdraw(Model.takeMailNote(step.gone[i]))
-    if (step.first) {
-      if (island) island.toast({ title: "Mail connected", icon: "󰇮", color: "accent", duration: 5000,
-        body: result.unread > 0 ? result.unread + " important unread. New ones will show here."
-                                : "Important mail will show here as it arrives." })
-      return
-    }
-    announce(step.announce, step.more)
-  }
-
-  function remember(asked) {
-    Model.mailChecked(Date.now(), asked, {
-      account: account, status: status, detail: detail, gmail: gmail, unread: unread, at: checkedAt
-    })
-  }
-
-  // ------------------------------------------------------ notifications
-  // Sent as desktop notifications (with Omarchy's own sender, which also
-  // says what a click opens), so every rule for notifications applies.
-  readonly property string sendScript:
-    'while [ "$#" -ge 4 ]; do key=$1; from=$2; subject=$3; link=$4; shift 4; ' +
-    '  if [ -n "$link" ]; then ' +
-    '    id=$(omarchy-notification-send --app-name Mail -g "󰇮" -u normal -p "$from" "$subject" --exec xdg-open "$link" 2>/dev/null); ' +
-    '  else id=$(omarchy-notification-send --app-name Mail -g "󰇮" -u normal -p "$from" "$subject" 2>/dev/null); fi; ' +
-    '  printf "%s\\t%s\\n" "$key" "${id:-0}"; ' +
-    'done'
-
-  Process {
-    id: sender
-    stdout: SplitParser {
-      onRead: function(data) {
-        var parts = String(data).split("\t")
-        if (parts.length === 2 && parts[0] !== "-") Model.noteMail(parts[0], parts[1])
-      }
-    }
-  }
-
-  function announce(messages, more) {
-    if (messages.length === 0 && more <= 0) return
-    var argv = ["bash", "-c", sendScript, "bash"]
-    if (more > 0)
-      argv.push("-", "Mail", more + " more important " + (more === 1 ? "message" : "messages"),
-                Model.mailLink(config, null, gmail))
-    for (var i = 0; i < messages.length; i++)
-      argv.push(messages[i].id, messages[i].from, Model.mailMarkup(messages[i].subject),
-                Model.mailLink(config, messages[i], gmail))
-    // One at a time keeps the ids; a second batch this soon goes without.
-    if (sender.running) {
-      Quickshell.execDetached(argv)
-      return
-    }
-    sender.command = argv
-    sender.running = true
   }
 
   // Read, archived or unstarred somewhere else: take its notification back.

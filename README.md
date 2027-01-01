@@ -188,7 +188,7 @@ you touch it and saved to `shell.json`:
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
 | **Side** | Dock or undock the side panel, whether the screen edge brings a hidden one back, its clock face, seconds, the month, its width, whether windows make room for it, and the minefield |
 | **Calendar** | Add a calendar by its link, see which of them is not working and why, remove one, the holidays, whether the next meeting shows in the island and how early |
-| **Mail** | Important mail as notifications: the mailbox, its app password (kept in your keyring), what counts as important, and how often to look |
+| **Mail** | Important mail as notifications: the mailboxes (up to eight), each one's app password (kept in your keyring), what counts as important, and how often to look |
 
 | | | |
 |---|---|---|
@@ -407,8 +407,8 @@ apply as soon as you save the file.
 | `volume`, `brightness`, `charging`, `trackChange`, `recording`, `mic` | `true` | Turn individual activities off |
 | `autoUpdate` | `false` | Look for a newer version of the plugin once a day and install it. Off, it only looks when you press Check for updates in the settings panel |
 | `mail` | `false` | Show important unread mail as notifications (see [Important mail](#important-mail)) |
-| `mailUser`, `mailHost` | `""` | The mailbox: your address and its IMAP server, e.g. `imap.gmail.com` |
-| `mailPort` | `993` | The server's port. 993 is IMAP over TLS; 143 upgrades with STARTTLS |
+| `mailAccounts` | `[]` | The mailboxes to watch, up to eight: `[{"user": "you@gmail.com", "host": "imap.gmail.com", "port": 993}]`. Port 993 is IMAP over TLS; 143 upgrades with STARTTLS. Passwords are never kept here |
+| `mailUser`, `mailHost`, `mailPort` | `""`, `""`, `993` | The one mailbox of versions before 1.5. Still read while `mailAccounts` is empty, and moved into it the first time you add or remove a mailbox |
 | `mailEvery` | `5` | Minutes between looks (2 to 60) |
 | `mailImportant`, `mailStarred` | `true` | Count what the provider marks important, and what you starred or flagged |
 | `mailSenders` | `[]` | Senders whose unread mail always counts, e.g. `["boss@work.com", "@family.org"]` |
@@ -490,11 +490,18 @@ the link field is open.
 ## Important mail
 
 The island can tell you when mail that matters arrives, and only that. Turn
-it on in **Settings › Mail**: enter your address (the server fills itself in
-for Gmail, iCloud, Fastmail, Yahoo, AOL and Zoho), paste an **app password**,
-press **Save**.
+it on in **Settings › Mail**: press **Add a mailbox**, enter your address
+(the server fills itself in for Gmail, iCloud, Fastmail, Yahoo, AOL and
+Zoho; any other IMAP server you type, with `:port` after it if it is not
+993), paste an **app password**, press **Add mailbox**.
 
-Every few minutes it asks the mailbox which unread messages are important:
+**Add another mailbox** does the same again, for up to eight: work and home,
+say. Each has its own row saying where it stands, takes a new password right
+there when its sign-in is refused, and goes away with its **×**, which also
+removes its password from the keyring. The line at the top counts them
+together ("5 important unread in 2 mailboxes") or says how many need a look.
+
+Every few minutes it asks each mailbox which unread messages are important:
 
 * what the provider marks **important** (Gmail's importance markers; the
   `$Important` keyword elsewhere),
@@ -503,8 +510,10 @@ Every few minutes it asks the mailbox which unread messages are important:
 
 Each new one becomes an ordinary notification from **Mail** with the sender
 and the subject, so Do Not Disturb, modes, muting, snooze and the inbox treat
-it like any other. Click it to open the conversation (Gmail) or the mailbox
-in your browser. A message you read, archive or unstar somewhere else is
+it like any other. With more than one mailbox the notifications say which:
+**Mail · you@work.com**, so you can mute one mailbox, or keep it quiet in a
+mode, and still hear from the others. Click one to open the conversation
+(Gmail) or the mailbox in your browser. A message you read, archive or unstar somewhere else is
 taken out of the inbox again. Connecting a mailbox does not announce what is
 already waiting in it, and a burst of mail shows the newest four and a count.
 
@@ -515,12 +524,16 @@ What it does and does not do:
   leaves the server.
 * It talks to your mail server and nobody else, over TLS with the
   certificate checked.
-* The password goes from the field straight into the system keyring
+* Each password goes from the field straight into the system keyring
   (`secret-tool`, so GNOME Keyring or KeePassXC) and is read from there at
   each look. It is never written to `shell.json`, to a file, or to a command
-  line. **Forget** removes it.
+  line. Removing a mailbox removes its password.
 * A refused sign-in is not retried until you save a password again or press
-  **Check now**.
+  **Check now**, and does not hold up the other mailboxes.
+* Nothing is read out of the keyring but the passwords saved here. A keyring
+  holds secrets, not a list of accounts, and the passwords a browser keeps
+  for a provider's website are not the app passwords a mail server accepts,
+  so each mailbox is added once by hand.
 
 An **app password** is a separate password for one program, which the mail
 provider lets you revoke at any time. Gmail: Google Account › Security ›
@@ -530,7 +543,10 @@ Security › App passwords (read-only IMAP access is enough). Outlook and
 Hotmail mailboxes only allow a Microsoft sign-in, which this cannot do.
 
 It needs `python3` and `secret-tool`, both part of Omarchy.
-`omarchy-shell dynamic-island mail check` looks right now.
+`omarchy-shell dynamic-island mail check` looks right now;
+`addMailbox you@gmail.com ""` and `removeMailbox you@gmail.com` change the
+list from a script (the first leaves the password to the mailbox's row in
+Settings: it is never passed on a command line).
 
 ## MacBook notch
 
@@ -562,6 +578,8 @@ omarchy-shell dynamic-island week toggle   # open | close | toggle: the side pan
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island update install        # check | install | restart | status: look for a newer version, install it, finish with a shell restart
 omarchy-shell dynamic-island mail check            # check | status: look for important mail now; says where it stands
+omarchy-shell dynamic-island addMailbox you@gmail.com ""    # watch another mailbox ("" = its usual server, or host:port); its password is asked for in Settings
+omarchy-shell dynamic-island removeMailbox you@gmail.com   # stop watching it and remove its password from the keyring
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
 omarchy-shell notifications mode work      # work | personal | play | off
@@ -651,7 +669,8 @@ Files:
   `SettingRow`, `FieldBox`) are the settings panel; `CalendarSources.qml` is
   the list of calendars, in the calendar view and in Settings
 * `sources/`: what the island watches besides the desktop: `Calendar.qml`,
-  `Mail.qml`, `Updates.qml`, `Clocks.qml`, `Devices.qml`, `Activities.qml`
+  `Mail.qml` (all the mailboxes together) and `MailBox.qml` (one of them),
+  `Updates.qml`, `Clocks.qml`, `Devices.qml`, `Activities.qml`
 * `scripts/mail-check.py`: asks a mailbox, read-only, which unread messages
   are important (standard library only)
 * `tests/stubs/`: stand-ins for the shell's `Util` and `Style`, for the tests only

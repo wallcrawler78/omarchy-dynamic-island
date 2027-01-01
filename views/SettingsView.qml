@@ -846,180 +846,422 @@ Item {
       }
 
       // ------------------------------------------------------------ Mail
-      Column {
+      // The mailboxes and what counts as important; "Add a mailbox" turns
+      // the page over to the form for one. It scrolls where the mailboxes
+      // are more than the panel is tall.
+      Flickable {
         id: mailPage
         width: frame.width
-        spacing: view.rowGap
+        height: frame.height
+        // What the panel is asked to grow to (see "wanted").
+        implicitHeight: mailBody.implicitHeight
+        contentWidth: width
+        contentHeight: mailBody.implicitHeight
+        clip: true
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height + 1
         enabled: view.page === 6
         readonly property bool here: view.page === 6
         readonly property var mail: view.island.mail
-        // A password that was refused can be replaced on the spot.
-        readonly property bool kept: mail.saved && mail.status !== "auth"
+        // The form for another mailbox is showing instead of the list.
+        property bool adding: false
+        onAddingChanged: {
+          contentY = 0
+          if (adding) newAddress.take()
+          else view.island.fieldFocused = false
+        }
+        onHereChanged: if (!here) adding = false
 
-        // An address that is new brings its usual server along, unless
-        // another one was typed in on purpose.
-        function keepAddress(text) {
-          var user = String(text || "").trim()
-          var before = String(view.island.setting("mailUser", ""))
-          if (user === before) return
-          view.island.changeSetting("mailUser", user)
-          var guess = Model.mailHostFor(user)
-          var host = String(view.island.setting("mailHost", ""))
-          if (guess !== "" && (host === "" || host === Model.mailHostFor(before)))
-            view.island.changeSetting("mailHost", guess)
+        function addMailbox() {
+          if (mailPage.mail.adding) return
+          mailPage.mail.add(newAddress.text, newServer.text, newPassword.text)
+          // Handed over or not, a password does not stay in the field.
+          newPassword.clear()
         }
 
-        function keepPassword() {
-          if (!mailPage.mail.savePassword(passwordField.text)) return
-          passwordField.clear()
-          view.island.fieldFocused = false
+        function leaveForm() {
+          mailPage.adding = false
+          mailPage.mail.addProblem = ""
+          newAddress.clear()
+          newServer.clear()
+          newPassword.clear()
         }
 
-        // Where it stands, or what is in the way.
-        Text {
-          readonly property var line: mailPage.mail.line
-          x: island.s(4)
-          width: parent.width - island.s(8)
-          wrapMode: Text.WordWrap
-          maximumLineCount: 2
-          elide: Text.ElideRight
-          text: mailPage.mail.saveFailed ? "The keyring did not take the password. Is it unlocked?"
-            : (mailPage.mail.saving ? "Saving the password in your keyring…" : line.text)
-          textFormat: Text.PlainText
-          renderType: Text.NativeRendering
-          font.family: island.textFamily
-          font.pixelSize: island.f(10)
-          font.weight: line.tone === "bad" || mailPage.mail.saveFailed ? Font.DemiBold : Font.Normal
-          lineHeight: 1.15
-          color: mailPage.mail.saveFailed || line.tone === "bad" ? island.urgentColor
-            : (line.tone === "good" ? island.greenColor : island.fgDim)
+        Connections {
+          target: mailPage.mail
+          function onKept(key) { mailPage.leaveForm() }
         }
 
-        SettingRow {
-          island: view.island
-          label: "Important mail"
-          RowButton {
-            label: "Check now"
-            visible: mailPage.mail.ready
-            live: mailPage.mail.saved && !mailPage.mail.busy
-            onClicked: mailPage.mail.check()
-          }
-          Toggle {
-            id: mailToggle
-            anchors.verticalCenter: parent.verticalCenter
-            island: view.island
-            checked: view.island.setting("mail", false) === true
-            onToggled: function(value) { view.island.changeSetting("mail", value) }
-          }
+        // Where it is in a list longer than the panel.
+        Rectangle {
+          parent: mailPage
+          visible: mailPage.interactive
+          x: mailPage.width - width
+          y: mailPage.height * mailPage.visibleArea.yPosition
+          width: island.s(2)
+          height: Math.max(island.s(12), mailPage.height * mailPage.visibleArea.heightRatio)
+          radius: width / 2
+          color: Util.alpha(island.fg, 0.28)
         }
 
-        SettingRow {
-          island: view.island
-          label: "Address"
-          FieldBox {
-            island: view.island
-            active: mailPage.here
-            width: island.s(270)
-            placeholder: "you@example.com"
-            text: String(view.island.setting("mailUser", ""))
-            onCommitted: function(text) { mailPage.keepAddress(text) }
-          }
-        }
+        Column {
+          id: mailBody
+          width: mailPage.width
 
-        SettingRow {
-          island: view.island
-          label: "Server"
-          FieldBox {
-            island: view.island
-            active: mailPage.here
-            width: island.s(270)
-            placeholder: "imap.example.com"
-            text: String(view.island.setting("mailHost", ""))
-            onCommitted: function(text) {
-              var host = String(text || "").trim().toLowerCase()
-              if (host !== String(view.island.setting("mailHost", ""))) view.island.changeSetting("mailHost", host)
+          // ------------------------------------------------- the list
+          Column {
+            id: listFace
+            width: parent.width
+            spacing: view.rowGap
+            visible: !mailPage.adding
+
+            // Where they stand together, or what is in the way.
+            Text {
+              readonly property var line: mailPage.mail.line
+              x: island.s(4)
+              width: parent.width - island.s(8)
+              wrapMode: Text.WordWrap
+              maximumLineCount: 2
+              elide: Text.ElideRight
+              text: line.text
+              textFormat: Text.PlainText
+              renderType: Text.NativeRendering
+              font.family: island.textFamily
+              font.pixelSize: island.f(10)
+              font.weight: line.tone === "bad" ? Font.DemiBold : Font.Normal
+              lineHeight: 1.15
+              color: line.tone === "bad" ? island.urgentColor
+                : (line.tone === "good" ? island.greenColor : island.fgDim)
+            }
+
+            SettingRow {
+              island: view.island
+              label: "Important mail"
+              RowButton {
+                label: "Check now"
+                visible: mailPage.mail.ready
+                live: !mailPage.mail.busy
+                onClicked: mailPage.mail.check()
+              }
+              Toggle {
+                id: mailToggle
+                anchors.verticalCenter: parent.verticalCenter
+                island: view.island
+                checked: view.island.setting("mail", false) === true
+                onToggled: function(value) { view.island.changeSetting("mail", value) }
+              }
+            }
+
+            // The mailboxes being watched, each with where it stands and
+            // its own ×. One that wants something says so in full, and
+            // takes its password right there.
+            Repeater {
+              model: mailPage.mail.rows
+
+              Rectangle {
+                id: boxRow
+                required property var modelData
+                readonly property var box: modelData
+                readonly property bool bad: box.line.tone === "bad" || box.saveFailed
+                readonly property bool open: box.wantsCare || box.saving || box.saveFailed
+                width: listFace.width
+                height: boxHead.height + (open ? boxMore.height : 0)
+                radius: island.innerRadius
+                color: Util.alpha(bad ? island.urgentColor : island.fg, bad ? 0.1 : 0.05)
+
+                function keepPassword() {
+                  if (!boxRow.box.savePassword(boxPassword.text)) return
+                  boxPassword.clear()
+                  view.island.fieldFocused = false
+                }
+
+                Item {
+                  id: boxHead
+                  width: parent.width
+                  height: island.s(31)
+
+                  Rectangle {
+                    id: boxDot
+                    x: island.s(12)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.s(6)
+                    height: width
+                    radius: width / 2
+                    color: boxRow.bad ? island.urgentColor
+                      : (boxRow.box.line.tone === "good" ? island.greenColor
+                      : (boxRow.box.line.tone === "busy" ? island.accentColor : Util.alpha(island.fg, 0.3)))
+                  }
+
+                  Text {
+                    anchors.left: boxDot.right
+                    anchors.leftMargin: island.s(8)
+                    anchors.right: boxBrief.left
+                    anchors.rightMargin: island.s(10)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: boxRow.box.label
+                    elide: Text.ElideMiddle
+                    textFormat: Text.PlainText
+                    renderType: Text.NativeRendering
+                    font.family: island.textFamily
+                    font.pixelSize: island.f(12)
+                    color: island.fg
+                  }
+
+                  Text {
+                    id: boxBrief
+                    anchors.right: boxRemove.left
+                    anchors.rightMargin: island.s(4)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, boxHead.width * 0.5)
+                    horizontalAlignment: Text.AlignRight
+                    text: boxRow.box.brief
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    renderType: Text.NativeRendering
+                    font.family: island.textFamily
+                    font.pixelSize: island.f(10)
+                    font.weight: boxRow.bad ? Font.DemiBold : Font.Normal
+                    color: boxRow.bad ? island.urgentColor : island.fgDim
+                  }
+
+                  IconButton {
+                    id: boxRemove
+                    anchors.right: parent.right
+                    anchors.rightMargin: island.s(2)
+                    anchors.verticalCenter: parent.verticalCenter
+                    glyph: "󰅖"
+                    glyphSize: island.f(10)
+                    color: island.fg
+                    fontFamily: island.fontFamily
+                    onClicked: mailPage.mail.remove(boxRow.box.key)
+                  }
+                }
+
+                Column {
+                  id: boxMore
+                  visible: boxRow.open
+                  x: island.s(12)
+                  y: boxHead.height - island.s(4)
+                  width: parent.width - island.s(20)
+                  spacing: island.s(6)
+                  bottomPadding: island.s(8)
+
+                  Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    text: boxRow.box.saveFailed ? "The keyring did not take the password. Is it unlocked?"
+                      : (boxRow.box.saving ? "Saving the password in your keyring…" : boxRow.box.line.text)
+                    textFormat: Text.PlainText
+                    renderType: Text.NativeRendering
+                    font.family: island.textFamily
+                    font.pixelSize: island.f(10)
+                    lineHeight: 1.15
+                    color: boxRow.bad ? island.urgentColor : island.fgDim
+                  }
+
+                  Item {
+                    visible: boxRow.box.wantsPassword
+                    width: parent.width
+                    height: island.s(23)
+
+                    FieldBox {
+                      id: boxPassword
+                      island: view.island
+                      active: mailPage.here && !mailPage.adding
+                      secret: true
+                      width: parent.width - boxSave.width - island.s(8)
+                      placeholder: "Paste its app password"
+                      onAccepted: boxRow.keepPassword()
+                    }
+                    RowButton {
+                      id: boxSave
+                      anchors.right: parent.right
+                      label: "Save"
+                      live: boxPassword.text !== "" && !boxRow.box.saving
+                      onClicked: boxRow.keepPassword()
+                    }
+                  }
+                }
+              }
+            }
+
+            // The way to the form for another one.
+            Rectangle {
+              readonly property bool full: mailPage.mail.rows.length >= Model.mailBoxesMax
+              width: parent.width
+              height: island.s(31)
+              radius: island.innerRadius
+              color: Util.alpha(island.fg, addMouse.containsMouse && !full ? 0.1 : 0.05)
+              opacity: full ? 0.4 : 1
+
+              Text {
+                anchors.left: parent.left
+                anchors.leftMargin: island.s(12)
+                anchors.verticalCenter: parent.verticalCenter
+                text: mailPage.mail.rows.length > 0 ? "Add another mailbox" : "Add a mailbox"
+                textFormat: Text.PlainText
+                renderType: Text.NativeRendering
+                font.family: island.textFamily
+                font.pixelSize: island.f(12)
+                color: island.fg
+              }
+
+              Text {
+                anchors.right: parent.right
+                anchors.rightMargin: island.s(12)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰐕"
+                textFormat: Text.PlainText
+                renderType: Text.NativeRendering
+                font.family: island.fontFamily
+                font.pixelSize: island.f(12)
+                color: island.accentColor
+              }
+
+              MouseArea {
+                id: addMouse
+                anchors.fill: parent
+                enabled: !parent.full
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: mailPage.adding = true
+              }
+            }
+
+            SettingRow {
+              island: view.island
+              label: "Counts"
+              Caption { text: "Marked important" }
+              Toggle {
+                anchors.verticalCenter: parent.verticalCenter
+                island: view.island
+                checked: view.island.setting("mailImportant", true) !== false
+                onToggled: function(value) { view.island.changeSetting("mailImportant", value) }
+              }
+              Caption { text: "Starred" }
+              Toggle {
+                anchors.verticalCenter: parent.verticalCenter
+                island: view.island
+                checked: view.island.setting("mailStarred", true) !== false
+                onToggled: function(value) { view.island.changeSetting("mailStarred", value) }
+              }
+            }
+
+            SettingRow {
+              island: view.island
+              label: "Always from"
+              FieldBox {
+                island: view.island
+                active: mailPage.here
+                width: island.s(270)
+                placeholder: "boss@work.com, @family.org"
+                text: Model.mailSenders(view.island.setting("mailSenders", [])).join(", ")
+                onCommitted: function(text) {
+                  var next = Model.mailSenders(text)
+                  if (JSON.stringify(next) !== JSON.stringify(Model.mailSenders(view.island.setting("mailSenders", []))))
+                    view.island.changeSetting("mailSenders", next)
+                }
+              }
+            }
+
+            SettingRow {
+              island: view.island
+              label: "Check every"
+              SliderBar {
+                anchors.verticalCenter: parent.verticalCenter
+                island: view.island
+                from: 2; to: 30; step: 1
+                value: Math.max(2, Math.min(30, Number(view.island.setting("mailEvery", 5)) || 5))
+                suffix: " min"
+                onMoved: function(value) { view.island.changeSetting("mailEvery", value) }
+              }
             }
           }
-        }
 
-        SettingRow {
-          island: view.island
-          label: "App password"
-          available: mailPage.mail.account !== ""
-          Caption {
-            visible: mailPage.kept
-            text: "󰌾  Kept in your keyring"
-            font.family: view.island.fontFamily
-          }
-          RowButton {
-            visible: mailPage.kept
-            label: "Forget"
-            onClicked: mailPage.mail.forgetPassword()
-          }
-          FieldBox {
-            id: passwordField
-            visible: !mailPage.kept
-            island: view.island
-            active: mailPage.here
-            secret: true
-            width: island.s(208)
-            placeholder: "Paste it here"
-            onAccepted: mailPage.keepPassword()
-          }
-          RowButton {
-            visible: !mailPage.kept
-            label: "Save"
-            live: passwordField.text !== "" && !mailPage.mail.saving
-            onClicked: mailPage.keepPassword()
-          }
-        }
+          // ------------------------------------------------- the form
+          Column {
+            id: addFace
+            width: parent.width
+            spacing: view.rowGap
+            visible: mailPage.adding
 
-        SettingRow {
-          island: view.island
-          label: "Counts"
-          Caption { text: "Marked important" }
-          Toggle {
-            anchors.verticalCenter: parent.verticalCenter
-            island: view.island
-            checked: view.island.setting("mailImportant", true) !== false
-            onToggled: function(value) { view.island.changeSetting("mailImportant", value) }
-          }
-          Caption { text: "Starred" }
-          Toggle {
-            anchors.verticalCenter: parent.verticalCenter
-            island: view.island
-            checked: view.island.setting("mailStarred", true) !== false
-            onToggled: function(value) { view.island.changeSetting("mailStarred", value) }
-          }
-        }
-
-        SettingRow {
-          island: view.island
-          label: "Always from"
-          FieldBox {
-            island: view.island
-            active: mailPage.here
-            width: island.s(270)
-            placeholder: "boss@work.com, @family.org"
-            text: Model.mailSenders(view.island.setting("mailSenders", [])).join(", ")
-            onCommitted: function(text) {
-              var next = Model.mailSenders(text)
-              if (JSON.stringify(next) !== JSON.stringify(Model.mailSenders(view.island.setting("mailSenders", []))))
-                view.island.changeSetting("mailSenders", next)
+            SettingRow {
+              island: view.island
+              label: "Address"
+              FieldBox {
+                id: newAddress
+                island: view.island
+                active: mailPage.here && mailPage.adding
+                width: island.s(270)
+                placeholder: "you@example.com"
+                // What was wrong with the last try is no longer news.
+                onTextChanged: if (mailPage.mail.addProblem !== "") mailPage.mail.addProblem = ""
+              }
             }
-          }
-        }
 
-        SettingRow {
-          island: view.island
-          label: "Check every"
-          SliderBar {
-            anchors.verticalCenter: parent.verticalCenter
-            island: view.island
-            from: 2; to: 30; step: 1
-            value: Math.max(2, Math.min(30, Number(view.island.setting("mailEvery", 5)) || 5))
-            suffix: " min"
-            onMoved: function(value) { view.island.changeSetting("mailEvery", value) }
+            SettingRow {
+              island: view.island
+              label: "Server"
+              FieldBox {
+                id: newServer
+                island: view.island
+                active: mailPage.here && mailPage.adding
+                width: island.s(270)
+                // Known for the big providers; any other has to be said.
+                placeholder: Model.mailHostFor(newAddress.text.trim()) || "imap.example.com"
+                onTextChanged: if (mailPage.mail.addProblem !== "") mailPage.mail.addProblem = ""
+              }
+            }
+
+            SettingRow {
+              island: view.island
+              label: "App password"
+              FieldBox {
+                id: newPassword
+                island: view.island
+                active: mailPage.here && mailPage.adding
+                secret: true
+                width: island.s(270)
+                placeholder: "Paste it here"
+                onAccepted: mailPage.addMailbox()
+              }
+            }
+
+            // What kind of password it wants, or what was wrong.
+            Text {
+              readonly property bool wrong: mailPage.mail.addProblem !== "" && !mailPage.mail.adding
+              x: island.s(4)
+              width: parent.width - island.s(8)
+              wrapMode: Text.WordWrap
+              maximumLineCount: 3
+              elide: Text.ElideRight
+              text: mailPage.mail.adding ? "Saving the password in your keyring…"
+                : (wrong ? mailPage.mail.addProblem : Model.mailHint(newAddress.text.trim()))
+              textFormat: Text.PlainText
+              renderType: Text.NativeRendering
+              font.family: island.textFamily
+              font.pixelSize: island.f(10)
+              font.weight: wrong ? Font.DemiBold : Font.Normal
+              lineHeight: 1.15
+              color: wrong ? island.urgentColor : island.fgDim
+            }
+
+            SettingRow {
+              island: view.island
+              label: ""
+              RowButton {
+                label: "Cancel"
+                onClicked: mailPage.leaveForm()
+              }
+              RowButton {
+                label: "Add mailbox"
+                live: newAddress.text.trim() !== "" && !mailPage.mail.adding
+                onClicked: mailPage.addMailbox()
+              }
+            }
           }
         }
       }

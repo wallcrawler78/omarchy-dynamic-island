@@ -144,7 +144,7 @@ function outputsSize(count) {
 }
 
 // The settings panel is as tall as the page it is showing, up to this.
-var settingsMaxHeight = 376
+var settingsMaxHeight = 412
 function settingsSize(height) {
   var base = sizes["settings"]
   var h = Number(height)
@@ -916,6 +916,10 @@ var defaultSettings = {
   mic: true,
   autoUpdate: false,
   mail: false,
+  // The mailboxes to watch: [{ user, host, port }].
+  mailAccounts: [],
+  // Where a single mailbox was kept before there could be several. Still
+  // read while the list is empty; emptied when the list is first written.
   mailUser: "",
   mailHost: "",
   mailPort: 993,
@@ -2385,22 +2389,117 @@ function mailSenders(value) {
   return out
 }
 
+// What the keyring files a mailbox's password under.
+function mailAccount(user, host) {
+  return user && host ? user + "@" + host : ""
+}
+
+// How many mailboxes are watched at most.
+var mailBoxesMax = 8
+
+// One mailbox as it is kept, { user, host, port, key }, or null for one
+// that makes no sense. The key (the address at its server) is what the
+// keyring files its password under and what tells two mailboxes apart. A
+// bare address stands for itself at its usual server.
+function mailBox(entry) {
+  var e = typeof entry === "string" ? { user: entry, host: mailHostFor(entry) } : entry
+  if (!e || typeof e !== "object" || Array.isArray(e)) return null
+  var user = typeof e.user === "string" ? e.user.trim() : ""
+  if (user === "" || user.length > 200 || /\s/.test(user) || plainLine(user) !== user) return null
+  var host = typeof e.host === "string" ? e.host.trim().toLowerCase() : ""
+  if (!validMailHost(host)) return null
+  var port = Math.round(Number(e.port))
+  if (!(port > 0 && port < 65536)) port = 993
+  return { user: user, host: host, port: port, key: mailAccount(user, host) }
+}
+
+// The mailboxes the settings name. Before there could be several, one was
+// kept as mailUser, mailHost and mailPort; it is still read while the list
+// is empty, and is moved into the list the first time that is written
+// (whoever writes the list empties those three: see sources/Mail.qml).
+function mailBoxes(raw) {
+  var r = raw || {}
+  var list = Array.isArray(r.mailAccounts) && r.mailAccounts.length > 0 ? r.mailAccounts
+    : [{ user: r.mailUser, host: r.mailHost, port: r.mailPort }]
+  var out = []
+  var seen = {}
+  for (var i = 0; i < list.length && out.length < mailBoxesMax; i++) {
+    var box = mailBox(list[i])
+    if (!box || seen[box.key] === true) continue
+    seen[box.key] = true
+    out.push(box)
+  }
+  return out
+}
+
+// A list of mailboxes as shell.json keeps it.
+function mailBoxesSaved(boxes) {
+  var out = []
+  for (var i = 0; i < boxes.length; i++)
+    out.push({ user: boxes[i].user, host: boxes[i].host, port: boxes[i].port })
+  return out
+}
+
+// What was typed to add a mailbox: { box } to add, or { why } it cannot be
+// ("" while nothing has been typed). The server may carry a port
+// ("mail.example.com:1143"); left empty it is the address's usual one.
+function mailEntry(address, server, boxes) {
+  var user = String(address || "").trim()
+  if (user === "") return { box: null, why: "" }
+  if (/\s/.test(user)) return { box: null, why: "The address or the server doesn't look right" }
+  var typed = String(server || "").trim().toLowerCase()
+  var port = 993
+  var withPort = /^(.*):(\d{1,5})$/.exec(typed)
+  if (withPort) {
+    typed = withPort[1]
+    port = Number(withPort[2])
+  }
+  var host = typed || mailHostFor(user)
+  var why = mailUnsupported(user, host)
+  if (why) return { box: null, why: why }
+  if (host === "") return { box: null, why: "Enter this address's mail (IMAP) server too" }
+  var box = mailBox({ user: user, host: host, port: port })
+  if (!box) return { box: null, why: "The address or the server doesn't look right" }
+  var list = Array.isArray(boxes) ? boxes : []
+  for (var i = 0; i < list.length; i++)
+    if (list[i].key === box.key) return { box: null, why: "That mailbox is already here" }
+  if (list.length >= mailBoxesMax)
+    return { box: null, why: "That is as many mailboxes as can be watched (" + mailBoxesMax + ")" }
+  return { box: box, why: "" }
+}
+
+// What a mailbox is called: its address or, where it signs in with
+// something else, that name at its server.
+function mailLabel(box) {
+  if (!box) return ""
+  return (box.user.indexOf("@") !== -1 ? box.user : box.key).slice(0, 60)
+}
+
+// The app a mailbox's notifications come from. One mailbox is simply
+// "Mail"; several are told apart, so that each can be muted, or kept
+// quiet in a mode, by itself.
+function mailApp(box, count) {
+  return count > 1 ? "Mail · " + mailLabel(box) : "Mail"
+}
+
+// What to say under the form while a mailbox is being added.
+function mailHint(address) {
+  var host = mailHostFor(address)
+  if (host === "imap.gmail.com")
+    return "Google wants an app password here, not your usual one: Google Account › Security › 2-Step Verification › App passwords."
+  if (host === "imap.mail.me.com")
+    return "iCloud wants an app-specific password here: account.apple.com › Sign-In and Security."
+  return "Most mailboxes want an app password here, not your usual one. It goes straight to your keyring."
+}
+
 // The settings as the mail check needs them, whatever shell.json holds.
 function mailConfig(raw) {
   var r = raw || {}
-  var user = String(r.mailUser || "").trim()
-  if (/\s/.test(user) || user.length > 200) user = ""
-  var host = String(r.mailHost || "").trim().toLowerCase()
-  if (!validMailHost(host)) host = ""
   var every = Math.round(Number(r.mailEvery))
   if (!(every >= 2)) every = 5
-  var port = Math.round(Number(r.mailPort))
-  if (!(port > 0 && port < 65536)) port = 993
   return {
     on: r.mail === true,
-    user: user,
-    host: host,
-    port: port,
+    boxes: mailBoxes(r),
     every: Math.min(60, every),
     important: r.mailImportant !== false,
     starred: r.mailStarred !== false,
@@ -2408,17 +2507,13 @@ function mailConfig(raw) {
   }
 }
 
-// What the keyring files the password under.
-function mailAccount(user, host) {
-  return user && host ? user + "@" + host : ""
-}
-
-// What is handed to the check (never a password). Everything but a
-// mailbox on this very machine (a local bridge) is spoken to over TLS.
-function mailRequest(config) {
-  var local = config.host === "127.0.0.1" || config.host === "localhost"
+// What is handed to the check of one mailbox (never a password).
+// Everything but a mailbox on this very machine (a local bridge) is spoken
+// to over TLS.
+function mailRequest(config, box) {
+  var local = box.host === "127.0.0.1" || box.host === "localhost"
   return JSON.stringify({
-    host: config.host, port: config.port, user: config.user, service: mailService, tls: !local,
+    host: box.host, port: box.port, user: box.user, service: mailService, tls: !local,
     important: config.important, starred: config.starred, senders: config.senders
   })
 }
@@ -2507,12 +2602,13 @@ function mailStep(known, result, first, max) {
            gone: gone, first: !!first }
 }
 
-// Where a message opens: its conversation in Gmail, the inbox elsewhere,
-// or "" when the mailbox has no page we know of.
-function mailLink(config, message, gmail) {
-  var host = config ? config.host : ""
+// Where a message opens: its conversation in Gmail (in that mailbox's own
+// account), the inbox elsewhere, or "" when the mailbox has no page we
+// know of.
+function mailLink(box, message, gmail) {
+  var host = box ? box.host : ""
   if (gmail || host === "imap.gmail.com") {
-    var base = "https://mail.google.com/mail/?authuser=" + encodeURIComponent(config.user)
+    var base = "https://mail.google.com/mail/?authuser=" + encodeURIComponent(box ? box.user : "")
     var thread = message && /^[0-9a-f]{1,16}$/.test(message.thread || "") ? message.thread : ""
     return thread ? base + "#inbox/" + thread : base
   }
@@ -2539,20 +2635,87 @@ function takeMailNote(id) {
   delete mailNotes[id]
   return n
 }
-
-// When the mailbox was last asked, and what came of it, for an island
-// rebuilt since (a settings change rebuilds it; the shell goes on).
-var mailCheckedAt = 0
-var mailAsked = ""
-var mailLast = null
-function mailDue(now, every, request) {
-  if (request !== mailAsked) return true
-  return now - mailCheckedAt >= Math.max(2, every) * 60000 - 5000
+// Two mailboxes may number their messages alike, so a message is noted
+// under its mailbox too.
+function mailNoteKey(key, id) {
+  return key + "|" + id
 }
-function mailChecked(now, request, summary) {
-  mailCheckedAt = now
-  mailAsked = request
-  mailLast = summary
+// Every notification still out for one mailbox (it is being removed).
+function takeMailNotes(key) {
+  var out = []
+  var start = key + "|"
+  var ids = Object.keys(mailNotes)
+  for (var i = 0; i < ids.length; i++) {
+    if (ids[i].indexOf(start) !== 0) continue
+    out.push(mailNotes[ids[i]])
+    delete mailNotes[ids[i]]
+  }
+  return out
+}
+
+// When each mailbox was last asked, and what came of it, for an island
+// rebuilt since (a settings change rebuilds it; the shell goes on).
+var mailChecks = {}
+function mailDue(key, now, every, request) {
+  var last = Object.prototype.hasOwnProperty.call(mailChecks, key) ? mailChecks[key] : null
+  if (!last || last.asked !== request) return true
+  return now - last.at >= Math.max(2, every) * 60000 - 5000
+}
+function mailChecked(key, now, request, summary) {
+  mailChecks[key] = { at: now, asked: request, last: summary || null }
+}
+function mailRecall(key) {
+  return Object.prototype.hasOwnProperty.call(mailChecks, key) ? mailChecks[key].last : null
+}
+// Whether the keyring was last seen to hold a mailbox's password, so a
+// rebuilt island does not ask for one it already has while it looks again.
+var mailKept = {}
+function noteMailKept(key, yes) {
+  if (yes) mailKept[key] = true
+  else delete mailKept[key]
+}
+function wasMailKept(key) {
+  return mailKept[key] === true
+}
+function mailForgotten(key) {
+  delete mailChecks[key]
+  delete mailKept[key]
+}
+
+// mail.json, which messages each mailbox has already accounted for:
+// { key: { id: time } }. What a single mailbox used to keep is read too.
+function mailKnown(text) {
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { return {} }
+  var out = {}
+  if (!data || typeof data !== "object" || Array.isArray(data)) return out
+  var boxes = data.boxes
+  if (!boxes || typeof boxes !== "object" || Array.isArray(boxes)) {
+    boxes = {}
+    if (typeof data.account === "string" && data.account !== "") boxes[data.account] = data.known
+  }
+  var keys = Object.keys(boxes)
+  for (var i = 0; i < keys.length && i < mailBoxesMax * 2; i++) {
+    var known = boxes[keys[i]]
+    if (!known || typeof known !== "object" || Array.isArray(known)) continue
+    var clean = {}
+    var ids = Object.keys(known)
+    for (var j = 0; j < ids.length && j < 400; j++) {
+      if (!/^\d{1,12}:\d{1,12}$/.test(ids[j])) continue
+      var time = Number(known[ids[j]])
+      clean[ids[j]] = time > 0 && isFinite(time) ? time : 0
+    }
+    out[keys[i]] = clean
+  }
+  return out
+}
+
+// The same for keeping: only the mailboxes still watched.
+function mailKnownText(known, boxes) {
+  var out = {}
+  for (var i = 0; i < boxes.length; i++)
+    if (Object.prototype.hasOwnProperty.call(known, boxes[i].key)) out[boxes[i].key] = known[boxes[i].key]
+  return JSON.stringify({ boxes: out }) + "\n"
 }
 
 function mailAgo(then, now) {
@@ -2569,7 +2732,7 @@ function mailLine(phase, info) {
   var i = info || {}
   switch (phase) {
   case "off": return { text: "Off", tone: "" }
-  case "unset": return { text: "Enter your address and its mail server", tone: "" }
+  case "unset": return { text: "Add a mailbox to watch", tone: "" }
   case "unsupported": return { text: i.why || "This mailbox can't be read this way", tone: "bad" }
   case "waiting": return { text: i.saved ? "Ready" : "Paste the app password, then Save", tone: "" }
   case "checking": return { text: "Checking the mailbox…", tone: "busy" }
@@ -2588,6 +2751,83 @@ function mailLine(phase, info) {
   case "config": return { text: "The address or the server doesn't look right", tone: "bad" }
   default: return { text: "The check didn't work", tone: "bad" }
   }
+}
+
+// The same in a few words, for a mailbox's own row in the list.
+function mailBrief(phase, info) {
+  var i = info || {}
+  switch (phase) {
+  case "off": return "Off"
+  case "unsupported": return "Can't be read this way"
+  case "waiting": return i.saved ? "Ready" : "Needs its app password"
+  case "checking": return "Checking…"
+  case "ok":
+    var ago = mailAgo(i.at, i.now)
+    return (i.unread > 0 ? i.unread + " important" : "Nothing waiting") + (ago ? " · " + ago : "")
+  case "nopassword": return "Needs its app password"
+  case "auth": return "Sign-in refused"
+  case "offline": return "Can't reach its server"
+  case "nokeyring": return "Needs secret-tool"
+  case "keyring": return "The keyring didn't answer"
+  case "config": return "Doesn't look right"
+  default: return "The check didn't work"
+  }
+}
+
+// Whether a mailbox is waiting on its owner: something went wrong, or it
+// has no password to sign in with.
+function mailWantsCare(phase, info) {
+  if (phase === "nopassword" || (phase === "waiting" && !(info && info.saved))) return true
+  return mailLine(phase, info).tone === "bad"
+}
+
+// One line for all the mailboxes, above their own rows. `boxes` are what
+// each knows of itself: { phase, unread, at, saved, detail, gmail, why }.
+function mailSummary(on, boxes, now) {
+  var list = Array.isArray(boxes) ? boxes : []
+  if (!on) return { phase: "off", text: "Off", tone: "", unread: 0 }
+  if (list.length === 0) return { phase: "unset", text: mailLine("unset").text, tone: "", unread: 0 }
+  var unread = 0
+  var ok = 0
+  var busy = 0
+  var stuck = 0
+  var oldest = 0
+  var trouble = ""
+  for (var i = 0; i < list.length; i++) {
+    var b = list[i] || {}
+    if (b.phase === "ok") {
+      ok++
+      if (b.unread > 0) unread += b.unread
+      if (b.at > 0 && (oldest === 0 || b.at < oldest)) oldest = b.at
+    } else if (b.phase === "checking") {
+      busy++
+    } else if (mailWantsCare(b.phase, b)) {
+      stuck++
+      if (!trouble) trouble = b.phase
+    }
+  }
+  var n = list.length
+  if (n === 1) {
+    var only = list[0] || {}
+    var line = mailLine(only.phase, { unread: only.unread, at: only.at, now: now, detail: only.detail,
+                                       gmail: only.gmail, saved: only.saved, why: only.why })
+    return { phase: only.phase, text: line.text, tone: line.tone, unread: unread }
+  }
+  if (busy > 0)
+    return { phase: "checking", tone: "busy", unread: unread,
+             text: busy === n ? "Checking the mailboxes…" : "Checking " + busy + " of " + n + " mailboxes…" }
+  var count = unread > 0 ? unread + " important unread" : ""
+  if (stuck > 0) {
+    var care = stuck + " of " + n + " mailboxes " + (stuck === 1 ? "needs" : "need") + " a look"
+    return { phase: ok > 0 ? "partial" : trouble, tone: "bad", unread: unread,
+             text: count ? count + " · " + care : care }
+  }
+  if (ok === n) {
+    var ago = mailAgo(oldest, now)
+    return { phase: "ok", tone: "good", unread: unread,
+             text: (count || "Nothing important waiting") + " in " + n + " mailboxes" + (ago ? " · checked " + ago : "") }
+  }
+  return { phase: "waiting", text: "Ready", tone: "", unread: unread }
 }
 
 // ------------------------------------------------------------------

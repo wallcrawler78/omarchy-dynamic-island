@@ -44,9 +44,7 @@ Item {
       var c = Model.mailConfig({ mail: true, mailUser: " me@gmail.com ", mailHost: "IMAP.Gmail.com", mailEvery: 10,
                                  mailSenders: ["Boss@Work.example", 7, "x"] })
       compare(c.on, true)
-      compare(c.user, "me@gmail.com")
-      compare(c.host, "imap.gmail.com")
-      compare(c.port, 993)
+      compare(c.boxes, [{ user: "me@gmail.com", host: "imap.gmail.com", port: 993, key: "me@gmail.com@imap.gmail.com" }])
       compare(c.every, 10)
       compare(c.important, true)
       compare(c.starred, true)
@@ -55,9 +53,7 @@ Item {
       var odd = Model.mailConfig({ mail: "yes", mailUser: "two words", mailHost: "bad host; rm", mailEvery: 0,
                                    mailPort: 99999, mailImportant: false, mailStarred: false, mailSenders: "nope" })
       compare(odd.on, false)
-      compare(odd.user, "")
-      compare(odd.host, "")
-      compare(odd.port, 993)
+      compare(odd.boxes, [])
       compare(odd.every, 5)
       compare(odd.important, false)
       compare(odd.starred, false)
@@ -86,14 +82,17 @@ Item {
     // The password is not the island's to hand over.
     function test_what_is_handed_to_the_check_holds_no_password() {
       var c = Model.mailConfig({ mail: true, mailUser: "me@gmail.com", mailHost: "imap.gmail.com" })
-      var asked = JSON.parse(Model.mailRequest(c))
+      var asked = JSON.parse(Model.mailRequest(c, c.boxes[0]))
       compare(Object.keys(asked).sort(), ["host", "important", "port", "senders", "service", "starred", "tls", "user"])
       compare(asked.service, Model.mailService)
       compare(asked.tls, true)
     }
 
     function test_only_a_mailbox_on_this_machine_goes_without_tls() {
-      function tls(host) { return JSON.parse(Model.mailRequest(Model.mailConfig({ mailUser: "a@b.cd", mailHost: host }))).tls }
+      function tls(host) {
+        var c = Model.mailConfig({ mailUser: "a@b.cd", mailHost: host })
+        return JSON.parse(Model.mailRequest(c, c.boxes[0])).tls
+      }
       compare(tls("127.0.0.1"), false)
       compare(tls("localhost"), false)
       compare(tls("imap.gmail.com"), true)
@@ -203,16 +202,16 @@ Item {
     }
 
     function test_a_message_opens_where_its_mailbox_lives() {
-      var gmail = Model.mailConfig({ mailUser: "me+x@gmail.com", mailHost: "imap.gmail.com" })
+      var gmail = Model.mailBox({ user: "me+x@gmail.com", host: "imap.gmail.com" })
       compare(Model.mailLink(gmail, { thread: "17c0ffee" }, true),
               "https://mail.google.com/mail/?authuser=me%2Bx%40gmail.com#inbox/17c0ffee")
       compare(Model.mailLink(gmail, { thread: "" }, true), "https://mail.google.com/mail/?authuser=me%2Bx%40gmail.com")
       compare(Model.mailLink(gmail, { thread: "javascript:alert(1)" }, true),
               "https://mail.google.com/mail/?authuser=me%2Bx%40gmail.com")
       compare(Model.mailLink(gmail, null, false), "https://mail.google.com/mail/?authuser=me%2Bx%40gmail.com")
-      var icloud = Model.mailConfig({ mailUser: "me@icloud.com", mailHost: "imap.mail.me.com" })
+      var icloud = Model.mailBox({ user: "me@icloud.com", host: "imap.mail.me.com" })
       compare(Model.mailLink(icloud, { thread: "" }, false), "https://www.icloud.com/mail")
-      var own = Model.mailConfig({ mailUser: "me@corp.example", mailHost: "mail.corp.example" })
+      var own = Model.mailBox({ user: "me@corp.example", host: "mail.corp.example" })
       compare(Model.mailLink(own, { thread: "" }, false), "")
     }
 
@@ -228,19 +227,19 @@ Item {
 
     function test_the_mailbox_is_asked_when_due_or_when_the_question_changed() {
       var now = 10000000
-      Model.mailChecked(now, "A", null)
-      verify(!Model.mailDue(now + 60000, 5, "A"))
-      verify(Model.mailDue(now + 5 * 60000, 5, "A"))
-      verify(Model.mailDue(now + 1000, 5, "B"))
+      Model.mailChecked("due@x", now, "A", null)
+      verify(!Model.mailDue("due@x", now + 60000, 5, "A"))
+      verify(Model.mailDue("due@x", now + 5 * 60000, 5, "A"))
+      verify(Model.mailDue("due@x", now + 1000, 5, "B"))
       // Never more often than every two minutes, whatever is set.
-      verify(!Model.mailDue(now + 60000, 0, "A"))
-      verify(Model.mailDue(now + 2 * 60000, 0, "A"))
+      verify(!Model.mailDue("due@x", now + 60000, 0, "A"))
+      verify(Model.mailDue("due@x", now + 2 * 60000, 0, "A"))
     }
 
     function test_the_page_says_where_things_stand() {
       var now = 1700000000000
       compare(Model.mailLine("off").text, "Off")
-      verify(Model.mailLine("unset").text.indexOf("address") !== -1)
+      verify(Model.mailLine("unset").text.indexOf("mailbox") !== -1)
       compare(Model.mailLine("waiting", { saved: false }).text, "Paste the app password, then Save")
       compare(Model.mailLine("checking").tone, "busy")
       compare(Model.mailLine("ok", { unread: 2, at: now - 3 * 60000, now: now }).text, "2 important unread · checked 3 min ago")
@@ -259,6 +258,7 @@ Item {
 
     function test_mail_is_off_until_it_is_turned_on() {
       compare(Model.defaultSettings.mail, false)
+      compare(Model.defaultSettings.mailAccounts, [])
       compare(Model.defaultSettings.mailUser, "")
       compare(Model.defaultSettings.mailHost, "")
       compare(Model.defaultSettings.mailSenders, [])
