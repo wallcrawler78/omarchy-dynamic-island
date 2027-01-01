@@ -818,7 +818,15 @@ var defaultSettings = {
   trackChange: true,
   recording: true,
   mic: true,
-  autoUpdate: false
+  autoUpdate: false,
+  mail: false,
+  mailUser: "",
+  mailHost: "",
+  mailPort: 993,
+  mailEvery: 5,
+  mailImportant: true,
+  mailStarred: true,
+  mailSenders: []
 }
 
 function missingSettings(settings) {
@@ -2168,6 +2176,272 @@ function calendarLabel(link) {
   // A long last part is a key more often than a name.
   if (last.length > 28 || !/\.[A-Za-z0-9]{2,5}$/.test(last)) last = ""
   return last ? host + " · " + last : host
+}
+
+// ------------------------------------------------------------------
+// Mail: which unread messages are important, and what to say of them.
+// The mailbox is read by scripts/mail-check.py; the password lives in the
+// system keyring under this service and the account "user@host".
+// ------------------------------------------------------------------
+
+var mailService = "omarchy-dynamic-island-mail"
+
+// Who hosts which addresses, and where their mail opens in a browser.
+var mailProviders = [
+  { domains: ["gmail.com", "googlemail.com"], host: "imap.gmail.com", web: "https://mail.google.com/mail/" },
+  { domains: ["icloud.com", "me.com", "mac.com"], host: "imap.mail.me.com", web: "https://www.icloud.com/mail" },
+  { domains: ["fastmail.com", "fastmail.fm"], host: "imap.fastmail.com", web: "https://app.fastmail.com/mail/" },
+  { domains: ["yahoo.com", "ymail.com", "rocketmail.com"], host: "imap.mail.yahoo.com", web: "https://mail.yahoo.com/" },
+  { domains: ["aol.com"], host: "imap.aol.com", web: "https://mail.aol.com/" },
+  { domains: ["zoho.com"], host: "imap.zoho.com", web: "https://mail.zoho.com/" }
+]
+// Mailboxes that only take a sign-in (OAuth) this cannot do.
+var mailNoPasswordDomains = ["outlook.com", "hotmail.com", "live.com", "msn.com"]
+var mailNoPasswordHosts = ["outlook.office365.com", "imap-mail.outlook.com"]
+
+function mailDomain(address) {
+  var m = /^[^@\s]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$/.exec(String(address || "").trim())
+  return m ? m[1].toLowerCase() : ""
+}
+
+// The server an address most likely lives on, or "" when there is no
+// telling (a company's own domain).
+function mailHostFor(address) {
+  var domain = mailDomain(address)
+  for (var i = 0; i < mailProviders.length; i++)
+    if (mailProviders[i].domains.indexOf(domain) !== -1) return mailProviders[i].host
+  return ""
+}
+
+// Why a mailbox cannot be read this way, or "".
+function mailUnsupported(address, host) {
+  var domain = mailDomain(address)
+  var h = String(host || "").trim().toLowerCase()
+  if (mailNoPasswordDomains.indexOf(domain) !== -1 || mailNoPasswordHosts.indexOf(h) !== -1)
+    return "Outlook and Hotmail mailboxes only allow a Microsoft sign-in, which this can't do."
+  return ""
+}
+
+function validMailHost(host) {
+  return /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(String(host || ""))
+}
+
+// Senders that always count: addresses, or parts of one ("@work.example").
+// From a list or from what was typed, commas or spaces between.
+function mailSenders(value) {
+  var parts = Array.isArray(value) ? value : String(value || "").split(/[\s,;]+/)
+  var out = []
+  for (var i = 0; i < parts.length && out.length < 20; i++) {
+    if (typeof parts[i] !== "string") continue
+    var one = parts[i].trim().toLowerCase()
+    if (/^[a-z0-9@._+-]{3,100}$/.test(one) && out.indexOf(one) === -1) out.push(one)
+  }
+  return out
+}
+
+// The settings as the mail check needs them, whatever shell.json holds.
+function mailConfig(raw) {
+  var r = raw || {}
+  var user = String(r.mailUser || "").trim()
+  if (/\s/.test(user) || user.length > 200) user = ""
+  var host = String(r.mailHost || "").trim().toLowerCase()
+  if (!validMailHost(host)) host = ""
+  var every = Math.round(Number(r.mailEvery))
+  if (!(every >= 2)) every = 5
+  var port = Math.round(Number(r.mailPort))
+  if (!(port > 0 && port < 65536)) port = 993
+  return {
+    on: r.mail === true,
+    user: user,
+    host: host,
+    port: port,
+    every: Math.min(60, every),
+    important: r.mailImportant !== false,
+    starred: r.mailStarred !== false,
+    senders: mailSenders(r.mailSenders)
+  }
+}
+
+// What the keyring files the password under.
+function mailAccount(user, host) {
+  return user && host ? user + "@" + host : ""
+}
+
+// What is handed to the check (never a password). Everything but a
+// mailbox on this very machine (a local bridge) is spoken to over TLS.
+function mailRequest(config) {
+  var local = config.host === "127.0.0.1" || config.host === "localhost"
+  return JSON.stringify({
+    host: config.host, port: config.port, user: config.user, service: mailService, tls: !local,
+    important: config.important, starred: config.starred, senders: config.senders
+  })
+}
+
+// One plain line, whatever a sender wrote. It never starts with a dash,
+// so it cannot be taken for an option by whatever shows it.
+function mailText(value, cap, fallback) {
+  var text = plainLine(value).replace(/^[-\s]+/, "").slice(0, cap)
+  return text || fallback
+}
+
+function plainLine(value) {
+  return String(value === undefined || value === null ? "" : value)
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g, " ")
+    .replace(/\s+/g, " ").trim()
+}
+
+// What the check reported, or null for something that is not a report.
+function parseMailResult(text) {
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { return null }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null
+  var states = ["ok", "nopassword", "nokeyring", "keyring", "auth", "offline", "config", "error"]
+  var state = states.indexOf(data.state) !== -1 ? data.state : "error"
+  var out = { state: state, detail: data.detail === "app-password" ? "app-password" : "",
+              gmail: data.gmail === true, unread: 0, truncated: data.truncated === true, messages: [] }
+  if (state !== "ok") return out
+  var list = Array.isArray(data.messages) ? data.messages : []
+  var seen = {}
+  for (var i = 0; i < list.length && out.messages.length < 60; i++) {
+    var m = list[i]
+    if (!m || typeof m !== "object") continue
+    var id = String(m.id || "")
+    if (!/^\d{1,12}:\d{1,12}$/.test(id) || seen[id]) continue
+    seen[id] = true
+    var time = Number(m.time)
+    out.messages.push({
+      id: id,
+      from: mailText(m.from, 80, "Unknown sender"),
+      subject: mailText(m.subject, 200, "(no subject)"),
+      time: time > 0 && isFinite(time) ? time : 0,
+      thread: /^[0-9a-f]{1,16}$/.test(String(m.thread || "")) ? String(m.thread) : ""
+    })
+  }
+  var unread = Math.round(Number(data.unread))
+  out.unread = unread >= out.messages.length && unread < 1000000 ? unread : out.messages.length
+  return out
+}
+
+// What a check changes. `known` is { id: time first seen } for the messages
+// already accounted for; `first` is the first look at this mailbox, when
+// what is already waiting is taken as read rather than announced all at
+// once. Returns the new `known`, the messages to announce (oldest first,
+// the newest `max` of them), how many more arrived than that, and the ids
+// that stopped being unread and important (read, archived, unstarred).
+function mailStep(known, result, first, max) {
+  var limit = max > 0 ? max : 4
+  var old = known && typeof known === "object" ? known : {}
+  var messages = result && Array.isArray(result.messages) ? result.messages : []
+  var present = {}
+  var next = {}
+  var gone = []
+  var fresh = []
+  for (var i = 0; i < messages.length; i++) {
+    present[messages[i].id] = true
+    if (!Object.prototype.hasOwnProperty.call(old, messages[i].id)) fresh.push(messages[i])
+  }
+  for (var key in old) {
+    if (!Object.prototype.hasOwnProperty.call(old, key)) continue
+    // A cut-off report cannot say what is gone.
+    if (present[key] || (result && result.truncated)) next[key] = old[key]
+    else gone.push(key)
+  }
+  fresh.sort(function(a, b) { return (a.time - b.time) || (a.id < b.id ? -1 : 1) })
+  for (var j = 0; j < fresh.length; j++) next[fresh[j].id] = fresh[j].time || 0
+  // Never without bound, whatever a mailbox does.
+  var keys = Object.keys(next)
+  if (keys.length > 400) {
+    keys.sort(function(a, b) { return next[b] - next[a] })
+    var kept = {}
+    for (var k = 0; k < 400; k++) kept[keys[k]] = next[keys[k]]
+    next = kept
+  }
+  var announce = first ? [] : fresh.slice(-limit)
+  return { known: next, announce: announce, more: first ? 0 : fresh.length - announce.length,
+           gone: gone, first: !!first }
+}
+
+// Where a message opens: its conversation in Gmail, the inbox elsewhere,
+// or "" when the mailbox has no page we know of.
+function mailLink(config, message, gmail) {
+  var host = config ? config.host : ""
+  if (gmail || host === "imap.gmail.com") {
+    var base = "https://mail.google.com/mail/?authuser=" + encodeURIComponent(config.user)
+    var thread = message && /^[0-9a-f]{1,16}$/.test(message.thread || "") ? message.thread : ""
+    return thread ? base + "#inbox/" + thread : base
+  }
+  for (var i = 0; i < mailProviders.length; i++)
+    if (mailProviders[i].host === host) return mailProviders[i].web
+  return ""
+}
+
+// A notification's body may be read as markup; a subject is only text.
+function mailMarkup(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+// The notification ids of announced messages, so one can be withdrawn when
+// its message is read elsewhere. Ids mean nothing to the next shell, so
+// they are kept here (for as long as this shell runs) and never saved.
+var mailNotes = {}
+function noteMail(id, notification) {
+  var n = Math.round(Number(notification))
+  if (n > 0) mailNotes[id] = n
+}
+function takeMailNote(id) {
+  var n = mailNotes[id] || 0
+  delete mailNotes[id]
+  return n
+}
+
+// When the mailbox was last asked, and what came of it, for an island
+// rebuilt since (a settings change rebuilds it; the shell goes on).
+var mailCheckedAt = 0
+var mailAsked = ""
+var mailLast = null
+function mailDue(now, every, request) {
+  if (request !== mailAsked) return true
+  return now - mailCheckedAt >= Math.max(2, every) * 60000 - 5000
+}
+function mailChecked(now, request, summary) {
+  mailCheckedAt = now
+  mailAsked = request
+  mailLast = summary
+}
+
+function mailAgo(then, now) {
+  var minutes = Math.floor((now - then) / 60000)
+  if (!(then > 0) || minutes < 0) return ""
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return minutes + " min ago"
+  var hours = Math.floor(minutes / 60)
+  return hours < 24 ? hours + " h ago" : Math.floor(hours / 24) + " d ago"
+}
+
+// What the Mail page says: { text, tone "" | busy | good | bad }.
+function mailLine(phase, info) {
+  var i = info || {}
+  switch (phase) {
+  case "off": return { text: "Off", tone: "" }
+  case "unset": return { text: "Enter your address and its mail server", tone: "" }
+  case "unsupported": return { text: i.why || "This mailbox can't be read this way", tone: "bad" }
+  case "waiting": return { text: i.saved ? "Ready" : "Paste the app password, then Save", tone: "" }
+  case "checking": return { text: "Checking the mailbox…", tone: "busy" }
+  case "ok":
+    var ago = mailAgo(i.at, i.now)
+    var count = i.unread > 0 ? i.unread + " important unread" : "Nothing important waiting"
+    return { text: count + (ago ? " · checked " + ago : ""), tone: "good" }
+  case "nopassword": return { text: "Paste the app password, then Save", tone: "" }
+  case "auth":
+    return { text: i.detail === "app-password" || i.gmail
+      ? "Google refused the sign-in: it needs an app password, not your usual one"
+      : "The server refused the sign-in. Most need an app password, not your usual one", tone: "bad" }
+  case "offline": return { text: "Couldn't reach the mail server", tone: "bad" }
+  case "nokeyring": return { text: "Needs secret-tool (libsecret) to keep the password", tone: "bad" }
+  case "keyring": return { text: "The keyring did not answer. Unlock it and check again", tone: "bad" }
+  case "config": return { text: "The address or the server doesn't look right", tone: "bad" }
+  default: return { text: "The check didn't work", tone: "bad" }
+  }
 }
 
 // ------------------------------------------------------------------

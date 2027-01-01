@@ -931,11 +931,13 @@ Item {
   Calendar { id: calendarSource; island: root }
   Activities { id: activitySource; island: root }
   Updates { id: updateSource; island: root }
+  Mail { id: mailSource; island: root }
 
   readonly property var clocks: clockSource
   readonly property var calendar: calendarSource
   readonly property var activity: activitySource.current
   readonly property var updates: updateSource
+  readonly property var mail: mailSource
 
   function endActivity(id) { activitySource.end(id, "") }
 
@@ -1691,6 +1693,12 @@ Item {
     function endActivity(id: string, message: string): string { return activitySource.end(id, message) }
     function activities(): string { return JSON.stringify(activitySource.list()) }
     function refreshCalendar(): string { calendarSource.refresh(); return "ok" }
+    // Important mail: check | status. Says where it stands (see
+    // Model.mailLine): off, unset, waiting, checking, ok, auth, offline…
+    function mail(action: string): string {
+      if (action === "check") return mailSource.check() ? "checking" : mailSource.phase
+      return mailSource.phase
+    }
     function calendar(): string { root.openCalendar(); return "ok" }
     function calendars(): string { root.manageCalendars(); return "ok" }
     function addCalendar(link: string): string {
@@ -1749,6 +1757,8 @@ Item {
         updates: { phase: updateSource.phase, version: updateSource.version, latest: updateSource.latest,
                    automatic: updateSource.automatic, says: updateSource.line.text },
         calendarTyping: root.calendarTyping,
+        mail: { phase: root.mail.phase, unread: root.mail.unread, saved: root.mail.saved,
+                says: root.mail.line.text },
         calendar: {
           sources: root.calendar.sources.length,
           own: root.calendar.own.length,

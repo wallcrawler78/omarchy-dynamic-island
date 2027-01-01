@@ -166,7 +166,7 @@ lets it lie over them instead. Floating windows go where you put them.
 ## The settings panel
 
 Open the island and click the cog in its top right corner: whatever was
-showing slides away and the settings slide in. Six pages, each applied as
+showing slides away and the settings slide in. Seven pages, each applied as
 you touch it and saved to `shell.json`:
 
 | Page | What is on it |
@@ -177,6 +177,7 @@ you touch it and saved to `shell.json`:
 | **Alerts** | Mode, Do Not Disturb, banners or a flash, how long banners stay, previews, stacking, sound, muted apps |
 | **Side** | Dock or undock the side panel, whether the screen edge brings a hidden one back, its clock face, seconds, the month, its width, whether windows make room for it, and the minefield |
 | **Calendar** | Add a calendar by its link, see which of them is not working and why, remove one, the holidays, whether the next meeting shows in the island and how early |
+| **Mail** | Important mail as notifications: the mailbox, its app password (kept in your keyring), what counts as important, and how often to look |
 
 | | | |
 |---|---|---|
@@ -394,6 +395,12 @@ apply as soon as you save the file.
 | `osd` | `true` | Show Omarchy's on-screen popups (volume, brightness, mic, …) in the island instead of at the bottom |
 | `volume`, `brightness`, `charging`, `trackChange`, `recording`, `mic` | `true` | Turn individual activities off |
 | `autoUpdate` | `false` | Look for a newer version of the plugin once a day and install it. Off, it only looks when you press Check for updates in the settings panel |
+| `mail` | `false` | Show important unread mail as notifications (see [Important mail](#important-mail)) |
+| `mailUser`, `mailHost` | `""` | The mailbox: your address and its IMAP server, e.g. `imap.gmail.com` |
+| `mailPort` | `993` | The server's port. 993 is IMAP over TLS; 143 upgrades with STARTTLS |
+| `mailEvery` | `5` | Minutes between looks (2 to 60) |
+| `mailImportant`, `mailStarred` | `true` | Count what the provider marks important, and what you starred or flagged |
+| `mailSenders` | `[]` | Senders whose unread mail always counts, e.g. `["boss@work.com", "@family.org"]` |
 
 The island also replaces Omarchy's on-screen display: the popups at the
 bottom of the screen for volume, brightness, microphone mute, keyboard
@@ -462,6 +469,51 @@ weekly, monthly and yearly repeats (birthdays) are understood; times with a
 time zone are read as local time. The island takes keyboard input only while
 the link field is open.
 
+## Important mail
+
+The island can tell you when mail that matters arrives, and only that. Turn
+it on in **Settings › Mail**: enter your address (the server fills itself in
+for Gmail, iCloud, Fastmail, Yahoo, AOL and Zoho), paste an **app password**,
+press **Save**.
+
+Every few minutes it asks the mailbox which unread messages are important:
+
+* what the provider marks **important** (Gmail's importance markers; the
+  `$Important` keyword elsewhere),
+* what you **starred** or flagged,
+* anything from the senders listed under **Always from**.
+
+Each new one becomes an ordinary notification from **Mail** with the sender
+and the subject, so Do Not Disturb, modes, muting, snooze and the inbox treat
+it like any other. Click it to open the conversation (Gmail) or the mailbox
+in your browser. A message you read, archive or unstar somewhere else is
+taken out of the inbox again. Connecting a mailbox does not announce what is
+already waiting in it, and a burst of mail shows the newest four and a count.
+
+What it does and does not do:
+
+* It only reads. The inbox is opened read-only and only the From and Subject
+  headers are fetched, so nothing is marked as read and no message body ever
+  leaves the server.
+* It talks to your mail server and nobody else, over TLS with the
+  certificate checked.
+* The password goes from the field straight into the system keyring
+  (`secret-tool`, so GNOME Keyring or KeePassXC) and is read from there at
+  each look. It is never written to `shell.json`, to a file, or to a command
+  line. **Forget** removes it.
+* A refused sign-in is not retried until you save a password again or press
+  **Check now**.
+
+An **app password** is a separate password for one program, which the mail
+provider lets you revoke at any time. Gmail: Google Account › Security ›
+2-Step Verification › App passwords. iCloud: account.apple.com › Sign-In
+and Security › App-Specific Passwords. Fastmail: Settings › Privacy &
+Security › App passwords (read-only IMAP access is enough). Outlook and
+Hotmail mailboxes only allow a Microsoft sign-in, which this cannot do.
+
+It needs `python3` and `secret-tool`, both part of Omarchy.
+`omarchy-shell dynamic-island mail check` looks right now.
+
 ## MacBook notch
 
 On a MacBook with a notch, keep the default `"style": "notch"` and set the island to the
@@ -490,6 +542,7 @@ omarchy-shell dynamic-island settings      # open the settings panel
 omarchy-shell dynamic-island side toggle   # toggle | open | hide | close: the side panel (toggle: out or tucked at the edge)
 omarchy-shell dynamic-island set opacity 80        # change any setting from the table above
 omarchy-shell dynamic-island update install        # check | install | restart | status: look for a newer version, install it, finish with a shell restart
+omarchy-shell dynamic-island mail check            # check | status: look for important mail now; says where it stands
 omarchy-shell dynamic-island state         # JSON snapshot
 omarchy-shell notifications dnd hour       # off | on | hour | tomorrow
 omarchy-shell notifications mode work      # work | personal | play | off
@@ -546,6 +599,13 @@ the minefield and the dust) run without the shell:
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -import tests/stubs -input tests/
 ```
 
+The mailbox reader has its own, against a mail server made up for the
+occasion (on this machine only, no account needed):
+
+```bash
+python3 -I tests/test_mail_check.py
+```
+
 Files:
 
 * `Island.qml`: state machine, data sources, window and IPC
@@ -567,7 +627,12 @@ Files:
   picture of the row; no shaders to build)
 * `views/`: one file per island state, plus shared pieces; `SettingsView.qml`
   and its controls (`Segmented`, `SliderBar`, `Toggle`, `Swatches`, `Chips`,
-  `SettingRow`) are the settings panel
+  `SettingRow`, `FieldBox`) are the settings panel; `CalendarSources.qml` is
+  the list of calendars, in the calendar view and in Settings
+* `sources/`: what the island watches besides the desktop: `Calendar.qml`,
+  `Mail.qml`, `Updates.qml`, `Clocks.qml`, `Devices.qml`, `Activities.qml`
+* `scripts/mail-check.py`: asks a mailbox, read-only, which unread messages
+  are important (standard library only)
 * `tests/stubs/`: stand-ins for the shell's `Util` and `Style`, for the tests only
 
 ## License
